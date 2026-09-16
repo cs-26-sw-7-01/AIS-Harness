@@ -2,29 +2,114 @@
 
 import { useRef, useState } from "react";
 import MapLibre, { AISRoutePoint, AISVessel } from "./components/MapLibre";
+import { sendQuery } from "../lib/sendQuery";
 
-const exampleVessels: AISVessel[] = [
-  {
-    mmsi: "219000123",
-    latitude: 57.0,
-    longitude: 10.2,
-    name: "Ship A540",
-    type: "Cargo",
-    navigationalStatus: "Under way using engine",
-    sog: 8.4,
-    cog: 124.6,
-    destination: "Aalborg",
-  },
-];
+type MapData = {
+  vessels: AISVessel[];
+  route: AISRoutePoint[];
+};
 
-const exampleRoute: AISRoutePoint[] = [
-  [9.72, 57.18],
-  [9.84, 57.11],
-  [10.2, 57.0],
-];
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return typeof value === "object" && value !== null ? (value as UnknownRecord) : null;
+}
+
+function numberValue(record: UnknownRecord, ...keys: string[]) {
+  for (const key of keys) {
+    const value = record[key];
+    const number = typeof value === "number" ? value : Number(value);
+    if (Number.isFinite(number)) return number;
+  }
+  return undefined;
+}
+
+function stringValue(record: UnknownRecord, ...keys: string[]) {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined && value !== null && value !== "") return String(value);
+  }
+  return undefined;
+}
+
+function normalizeVessel(value: unknown): AISVessel | null {
+  const record = asRecord(value);
+  if (!record) return null;
+
+  const latitude = numberValue(record, "latitude", "Latitude", "lat");
+  const longitude = numberValue(record, "longitude", "Longitude", "lon", "lng");
+  if (latitude === undefined || longitude === undefined) return null;
+
+  const attributes = Object.fromEntries(
+    Object.entries(record).filter(
+      ([, attribute]) =>
+        (typeof attribute === "string" && attribute.trim() !== "") ||
+        (typeof attribute === "number" && Number.isFinite(attribute)),
+    ),
+  ) as Record<string, string | number>;
+
+  return {
+    mmsi: stringValue(record, "mmsi", "MMSI") ?? "Unknown",
+    latitude,
+    longitude,
+    name: stringValue(record, "name", "Name"),
+    type: stringValue(record, "type", "Type of mobile", "Ship type"),
+    navigationalStatus: stringValue(record, "navigationalStatus", "Navigational status"),
+    sog: numberValue(record, "sog", "SOG"),
+    cog: numberValue(record, "cog", "COG"),
+    heading: numberValue(record, "heading", "Heading"),
+    imo: stringValue(record, "imo", "IMO"),
+    callSign: stringValue(record, "callSign", "Callsign"),
+    destination: stringValue(record, "destination", "Destination"),
+    attributes,
+  };
+}
+
+function normalizeRoute(value: unknown): AISRoutePoint[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((point): AISRoutePoint[] => {
+    if (Array.isArray(point) && point.length >= 2) {
+      const longitude = Number(point[0]);
+      const latitude = Number(point[1]);
+      return Number.isFinite(longitude) && Number.isFinite(latitude)
+        ? [[longitude, latitude]]
+        : [];
+    }
+
+    const record = asRecord(point);
+    const latitude = record ? numberValue(record, "latitude", "Latitude", "lat") : undefined;
+    const longitude = record
+      ? numberValue(record, "longitude", "Longitude", "lon", "lng")
+      : undefined;
+    return latitude !== undefined && longitude !== undefined ? [[longitude, latitude]] : [];
+  });
+}
+
+function normalizeMapData(value: unknown): MapData {
+  const record = asRecord(value);
+  const nestedData = asRecord(record?.data);
+  const source = nestedData ?? record;
+  const vesselValue = Array.isArray(value)
+    ? value
+    : source?.vessels ?? source?.ships ?? source?.results ?? [];
+  const routeValue = source?.route ?? source?.trajectory ?? [];
+  const vessels = Array.isArray(vesselValue)
+    ? vesselValue.flatMap((vessel) => {
+        const normalized = normalizeVessel(vessel);
+        return normalized ? [normalized] : [];
+      })
+    : [];
+
+  return { vessels, route: normalizeRoute(routeValue) };
+}
 
 export default function Home() {
   const [value, setValue] = useState("");
+  const [mapData, setMapData] = useState<MapData>({
+    vessels: [],
+    route: [],
+  });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
@@ -37,11 +122,20 @@ export default function Home() {
     }
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (!value.trim()) return;
+    const prompt = value;
     console.log("Submitted:", value);
     setValue("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
+
+    try {
+      const result = await sendQuery(prompt);
+      setMapData(normalizeMapData(result));
+      console.log("Query result:", result);
+    } catch (error) {
+      console.error("Error submitting query:", error);
+    }
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -102,7 +196,7 @@ export default function Home() {
       </section>
 
       <section className="relative min-h-[360px] overflow-hidden rounded-2xl border border-white/10 bg-[#10272d] shadow-2xl shadow-black/20">
-        <MapLibre vessels={exampleVessels} route={exampleRoute} />
+        <MapLibre vessels={mapData.vessels} route={mapData.route} />
       </section>
     </div>
   );
