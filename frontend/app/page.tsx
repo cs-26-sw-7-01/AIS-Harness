@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import MapLibre from "./components/MapLibre";
 
 export default function Home() {
   const [value, setValue] = useState("");
@@ -31,49 +32,58 @@ export default function Home() {
   }
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-4">
-      <h1 className="mb-8 text-2xl font-medium text-neutral-100">
-        What can I help with?
-      </h1>
-
-      <div className="w-full max-w-2xl">
-        <div className="flex items-end gap-2 rounded-2xl border border-white/10 bg-neutral-900 px-4 py-3 shadow-lg transition-colors focus-within:border-white/25">
-          <textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            placeholder="Message the assistant..."
-            className="max-h-[200px] flex-1 resize-none bg-transparent text-sm text-neutral-100 placeholder-neutral-500 outline-none"
-          />
-
-          <button
-            onClick={handleSubmit}
-            disabled={!value.trim()}
-            aria-label="Send message"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-900 transition-opacity disabled:opacity-30"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
-            >
-              <path d="M12 19V5" />
-              <path d="M5 12l7-7 7 7" />
-            </svg>
-          </button>
-        </div>
-
-        <p className="mt-3 text-center text-xs text-neutral-600">
-          Press Enter to send, Shift + Enter for a new line.
+    <div className="grid flex-1 gap-6 px-4 py-6 lg:grid-cols-2 lg:px-6">
+      <section className="flex flex-col justify-center px-1 lg:px-4">
+        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-[#7aa7a2]">
+          Trajectory assistant
         </p>
-      </div>
+        <h2 className="mb-7 text-3xl font-medium tracking-tight text-neutral-100">
+          What can I help with?
+        </h2>
+
+        <div className="w-full">
+          <div className="flex items-end gap-2 rounded-2xl border border-white/10 bg-neutral-900 px-4 py-3 shadow-lg transition-colors focus-within:border-[#55d6be]/60">
+            <textarea
+              ref={textareaRef}
+              value={value}
+              onChange={handleChange}
+              onKeyDown={handleKeyDown}
+              rows={1}
+              placeholder="Show vessels that anchored outside Aalborg..."
+              className="max-h-[200px] flex-1 resize-none bg-transparent text-sm text-neutral-100 placeholder-neutral-500 outline-none"
+            />
+
+            <button
+              onClick={handleSubmit}
+              disabled={!value.trim()}
+              aria-label="Send message"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#55d6be] text-[#10272d] transition-opacity disabled:opacity-30"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+              >
+                <path d="M12 19V5" />
+                <path d="M5 12l7-7 7 7" />
+              </svg>
+            </button>
+          </div>
+
+          <p className="mt-3 text-xs text-neutral-600">
+            Ask about routes, anchoring, loitering, or vessel activity.
+          </p>
+        </div>
+      </section>
+
+      <section className="relative min-h-[360px] overflow-hidden rounded-2xl border border-white/10 bg-[#10272d] shadow-2xl shadow-black/20">
+        <MapLibre />
+      </section>
     </div>
   );
 }
