@@ -1,7 +1,27 @@
 "use client";
 
 import { useRef, useState } from "react";
-import MapLibre from "./components/MapLibre";
+import MapLibre, { AISRoutePoint, AISVessel } from "./components/MapLibre";
+
+const exampleVessels: AISVessel[] = [
+  {
+    mmsi: "219000123",
+    latitude: 57.0,
+    longitude: 10.2,
+    name: "Ship A540",
+    type: "Cargo",
+    navigationalStatus: "Under way using engine",
+    sog: 8.4,
+    cog: 124.6,
+    destination: "Aalborg",
+  },
+];
+
+const exampleRoute: AISRoutePoint[] = [
+  [9.72, 57.18],
+  [9.84, 57.11],
+  [10.2, 57.0],
+];
 
 export default function Home() {
   const [value, setValue] = useState("");
@@ -82,7 +102,7 @@ export default function Home() {
       </section>
 
       <section className="relative min-h-[360px] overflow-hidden rounded-2xl border border-white/10 bg-[#10272d] shadow-2xl shadow-black/20">
-        <MapLibre />
+        <MapLibre vessels={exampleVessels} route={exampleRoute} />
       </section>
     </div>
   );
