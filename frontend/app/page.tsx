@@ -104,7 +104,16 @@ function normalizeMapData(value: unknown): MapData {
   return { vessels, route: normalizeRoute(routeValue) };
 }
 
+function normalizeAnswer(value: unknown): string {
+  const record = asRecord(value);
+  const nestedData = asRecord(record?.data);
+  const answer = (nestedData ?? record)?.answer;
+  return typeof answer === "string" ? answer : "";
+}
+
 export default function Home() {
+  const [answer, setAnswer] = useState("");
+  const [loading, setLoading] = useState(false);
   const [value, setValue] = useState("");
   const [mapData, setMapData] = useState<MapData>({
     vessels: [],
@@ -122,21 +131,26 @@ export default function Home() {
     }
   }
 
-  async function handleSubmit() {
-    if (!value.trim()) return;
-    const prompt = value;
-    console.log("Submitted:", value);
-    setValue("");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
+async function handleSubmit() {
+  if (!value.trim() || loading) return;
+  const prompt = value;
+  setValue("");
+  setAnswer("");
+  setLoading(true);
+  if (textareaRef.current) textareaRef.current.style.height = "auto";
 
-    try {
-      const result = await sendQuery(prompt);
-      setMapData(normalizeMapData(result));
-      console.log("Query result:", result);
-    } catch (error) {
-      console.error("Error submitting query:", error);
-    }
+  try {
+    const result = await sendQuery(prompt);
+    setMapData(normalizeMapData(result));
+    setAnswer(normalizeAnswer(result));
+    console.log("Query result:", result);
+  } catch (error) {
+    console.error("Error submitting query:", error);
+    setAnswer("Something went wrong while running your query.");
+  } finally {
+    setLoading(false);
   }
+}
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -192,6 +206,15 @@ export default function Home() {
           <p className="mt-3 text-xs text-neutral-600">
             Ask about routes, anchoring, loitering, or vessel activity.
           </p>
+          {(loading || answer) && (
+  <div className="mt-5 rounded-2xl border border-white/10 bg-neutral-900/60 px-4 py-3 text-sm leading-relaxed text-neutral-200">
+    {loading ? (
+      <span className="animate-pulse text-neutral-500">Thinking...</span>
+    ) : (
+      answer
+    )}
+  </div>
+)}
         </div>
       </section>
 
