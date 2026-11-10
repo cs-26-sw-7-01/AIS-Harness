@@ -73,34 +73,164 @@ function routeGeoJSON(route: AISRoutePoint[]): Feature<LineString> {
 	};
 }
 
-const aisAttributeDefinitions = [
-	["Timestamp", ["timestamp", "Timestamp"]],
-	["Type of mobile", ["type", "typeOfMobile", "Type of mobile"]],
-	["MMSI", ["mmsi", "MMSI"]],
-	["Latitude", ["latitude", "Latitude", "lat"]],
-	["Longitude", ["longitude", "Longitude", "lon", "lng"]],
-	["Navigational status", ["navigationalStatus", "Navigational status"]],
-	["ROT", ["rot", "ROT"]],
-	["SOG", ["sog", "SOG"]],
-	["COG", ["cog", "COG"]],
-	["Heading", ["heading", "Heading"]],
-	["IMO", ["imo", "IMO"]],
-	["Callsign", ["callSign", "callsign", "Callsign"]],
-	["Name", ["name", "Name"]],
-	["Ship type", ["shipType", "Ship type"]],
-	["Cargo type", ["cargoType", "Cargo type", "Cargo"]],
-	["Width", ["width", "Width"]],
-	["Length", ["length", "Length"]],
-	["Type of position fixing device", ["positionFixingDevice", "Type of position fixing device"]],
-	["Draught", ["draught", "Draught"]],
-	["Destination", ["destination", "Destination"]],
-	["ETA", ["eta", "ETA"]],
-	["Data source type", ["dataSourceType", "Data source type"]],
-	["Size A", ["sizeA", "Size A"]],
-	["Size B", ["sizeB", "Size B"]],
-	["Size C", ["sizeC", "Size C"]],
-	["Size D", ["sizeD", "Size D"]],
-] as const;
+type AISAttributeDefinition = {
+	label: string;
+	aliases: readonly string[];
+	description: string;
+	unit?: string;
+};
+
+const aisAttributeDefinitions: readonly AISAttributeDefinition[] = [
+	{
+		label: "Timestamp",
+		aliases: ["timestamp", "Timestamp"],
+		description: "Date and time this AIS message was recorded.",
+	},
+	{
+		label: "Type of mobile",
+		aliases: ["type", "typeOfMobile", "Type of mobile"],
+		description: "AIS category identifying the type of mobile station.",
+	},
+	{
+		label: "MMSI",
+		aliases: ["mmsi", "MMSI"],
+		description: "Maritime Mobile Service Identity: the vessel's unique radio identifier.",
+	},
+	{
+		label: "Latitude",
+		aliases: ["latitude", "Latitude", "lat"],
+		description: "North-south position.",
+		unit: "°",
+	},
+	{
+		label: "Longitude",
+		aliases: ["longitude", "Longitude", "lon", "lng"],
+		description: "East-west position.",
+		unit: "°",
+	},
+	{
+		label: "Navigational status",
+		aliases: ["navigationalStatus", "Navigational status"],
+		description: "Vessel status reported by AIS, such as underway or at anchor.",
+	},
+	{
+		label: "ROT",
+		aliases: ["rot", "ROT"],
+		description: "Rate of turn: how quickly the vessel is turning.",
+		unit: "°/min",
+	},
+	{
+		label: "SOG",
+		aliases: ["sog", "SOG"],
+		description: "Speed over ground: the vessel's speed relative to the seabed.",
+		unit: "kn",
+	},
+	{
+		label: "COG",
+		aliases: ["cog", "COG"],
+		description: "Course over ground: the vessel's direction of travel.",
+		unit: "°",
+	},
+	{
+		label: "Heading",
+		aliases: ["heading", "Heading"],
+		description: "Direction the vessel's bow is pointing.",
+		unit: "°",
+	},
+	{
+		label: "IMO",
+		aliases: ["imo", "IMO"],
+		description: "International Maritime Organization number: a permanent ship identifier.",
+	},
+	{
+		label: "Callsign",
+		aliases: ["callSign", "callsign", "Callsign"],
+		description: "Radio callsign used to identify the vessel.",
+	},
+	{
+		label: "Name",
+		aliases: ["name", "Name"],
+		description: "Vessel name reported by AIS.",
+	},
+	{
+		label: "Ship type",
+		aliases: ["shipType", "Ship type"],
+		description: "Vessel's type or purpose.",
+	},
+	{
+		label: "Cargo type",
+		aliases: ["cargoType", "Cargo type", "Cargo"],
+		description: "Type of cargo reported by AIS.",
+	},
+	{
+		label: "Width",
+		aliases: ["width", "Width"],
+		description: "Vessel width.",
+		unit: "m",
+	},
+	{
+		label: "Length",
+		aliases: ["length", "Length"],
+		description: "Vessel length.",
+		unit: "m",
+	},
+	{
+		label: "Type of position fixing device",
+		aliases: ["positionFixingDevice", "Type of position fixing device"],
+		description: "Equipment used to determine the vessel's position.",
+	},
+	{
+		label: "Draught",
+		aliases: ["draught", "Draught"],
+		description: "Distance from the waterline to the bottom of the vessel.",
+		unit: "m",
+	},
+	{
+		label: "Destination",
+		aliases: ["destination", "Destination"],
+		description: "Destination entered in the vessel's AIS.",
+	},
+	{
+		label: "ETA",
+		aliases: ["eta", "ETA"],
+		description: "Estimated time of arrival entered in the vessel's AIS.",
+	},
+	{
+		label: "Data source type",
+		aliases: ["dataSourceType", "Data source type"],
+		description: "Type of source that supplied this AIS data.",
+	},
+	{
+		label: "Size A",
+		aliases: ["sizeA", "Size A"],
+		description: "Distance from the GPS antenna to the bow.",
+		unit: "m",
+	},
+	{
+		label: "Size B",
+		aliases: ["sizeB", "Size B"],
+		description: "Distance from the GPS antenna to the stern.",
+		unit: "m",
+	},
+	{
+		label: "Size C",
+		aliases: ["sizeC", "Size C"],
+		description: "Distance from the GPS antenna to the port side.",
+		unit: "m",
+	},
+	{
+		label: "Size D",
+		aliases: ["sizeD", "Size D"],
+		description: "Distance from the GPS antenna to the starboard side.",
+		unit: "m",
+	},
+];
+
+function formatAISValue(value: string | number, unit?: string) {
+	if (!unit) return String(value);
+	const numericValue = typeof value === "number" ? value : Number(value);
+	return Number.isFinite(numericValue) ? `${value} ${unit}` : String(value);
+}
 
 function escapeHTML(value: string) {
 	return value.replace(/[&<>'"]/g, (character) => ({
@@ -117,12 +247,16 @@ function vesselPopup(vessel: AISVessel): string {
 	const usedKeys = new Set<string>();
 	const rows: string[] = [];
 
-	for (const [label, aliases] of aisAttributeDefinitions) {
+	for (const { label, aliases, description, unit } of aisAttributeDefinitions) {
 		const key = aliases.find((alias) => Object.prototype.hasOwnProperty.call(attributes, alias));
-		if (!key || attributes[key] === "" || attributes[key] === undefined || attributes[key] === null) continue;
+		if (!key) continue;
+		const value = attributes[key];
+		if ((typeof value !== "string" && typeof value !== "number") || value === "") continue;
 
 		usedKeys.add(key);
-		rows.push(`<dt>${label}</dt><dd>${escapeHTML(String(attributes[key]))}</dd>`);
+		rows.push(
+			`<dt>${escapeHTML(label)}<small style="display:block;color:#6b7280;font-size:11px;font-weight:400;">${escapeHTML(description)}</small></dt><dd>${escapeHTML(formatAISValue(value, unit))}</dd>`,
+		);
 	}
 
 	for (const [key, value] of Object.entries(attributes)) {
