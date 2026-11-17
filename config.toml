@@ -1,0 +1,44 @@
+# Tunable settings for the server and the benchmark.
+# Secrets and per-machine settings (database, API keys, URLs, LLM provider) stay in .env.
+
+[server]
+# Used by `python server.py`. With `uvicorn server:app` you pass --host and --port yourself.
+address = "0.0.0.0:8080"
+
+# The query pipeline as the server runs it. Every key is required.
+[pipeline]
+# The Qdrant collection that holds the stored query templates.
+qdrant_collection = "sql_queries_py"
+# Minimum Qdrant cosine similarity for a stored question to become a Jev candidate (0-1).
+# This is a coarse first filter; Jev makes the actual reuse decision.
+similarity_threshold = 0.65
+# Maximum number of stored templates sent to Jev (1-254).
+candidate_limit = 10
+# How each candidate template is described to Jev:
+#   "select_only" - the selected columns
+#   "full"        - columns, filters, parameter slots, ordering and limit
+jev_template_detail = "select_only"
+jev_timeout_secs = 30
+# Run LLM validation on newly generated SQL. Reused templates are never re-validated.
+validate = true
+# How many characters of the result rows the answer-writing LLM gets to see.
+max_answer_data_chars = 4000
+
+# What `python benchmark.py` runs.
+[benchmark]
+# The ablations to run, in this order.
+ablations = ["full", "no_validation"]
+# Only the first N golden questions, for a quick and cheap test. Remove the line to run all 100.
+limit = 10
+
+# Ablations: named variants of the pipeline that the benchmark compares.
+# Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed.
+# The one key that is not a pipeline setting is `repeats`: how many times the benchmark
+# runs that ablation (default 1).
+
+# The pipeline exactly as the server runs it.
+[ablations.full]
+# repeats = 3
+
+[ablations.no_validation]
+validate = false

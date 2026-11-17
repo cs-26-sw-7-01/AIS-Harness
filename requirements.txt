@@ -1,0 +1,7 @@
+fastapi            # the HTTP server and its request/response models (brings Pydantic)
+uvicorn            # runs the FastAPI app
+httpx              # HTTP calls to the LLM, Jev and the embedding service; FastAPI's TestClient needs it too
+psycopg[binary,pool]  # PostgreSQL driver with a small connection pool
+qdrant-client      # stores and searches the query templates
+python-dotenv      # reads secrets from .env
+pytest             # tests
