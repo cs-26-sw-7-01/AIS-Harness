@@ -5,9 +5,12 @@ function covers them all. Pick the provider with LLM_PROVIDER in .env.
 """
 
 import os
+import time
 from dataclasses import dataclass
 
 import httpx
+
+from report import record_llm_call
 
 
 @dataclass
@@ -25,11 +28,13 @@ PROVIDERS = {
     # Runs locally, so it needs no key. Pull the model first: `ollama pull gemma4:e4b`.
     "ollama": Provider("http://localhost:11434/v1/chat/completions", "gemma4:e4b", needs_api_key=False),
     "openrouter": Provider("https://openrouter.ai/api/v1/chat/completions", "openai/gpt-oss-20b"),
+    # Anthropic's OpenAI-compatible endpoint, so Claude needs no code of its own here.
+    "claude": Provider("https://api.anthropic.com/v1/chat/completions", "claude-sonnet-5-5"),
 }
 DEFAULT_PROVIDER = "groq"
 
 # One client for the whole process, so connections are reused between calls.
-http = httpx.Client(timeout=120)
+http = httpx.Client()
 
 
 def env(name: str) -> str:
@@ -50,8 +55,24 @@ def llm_settings() -> tuple[str, str, str]:
     return provider.api_url, env("LLM_MODEL") or provider.default_model, api_key
 
 
-def prompt_llm(prompt: str, instruction: str | None = None) -> str:
-    """Sends the prompt (and an optional system instruction) and returns the model's reply."""
+def prompt_llm(prompt: str, instruction: str | None = None, *, purpose: str = "", timeout: float = 120) -> str:
+    """Sends the prompt (and an optional system instruction) and returns the model's reply.
+
+    `purpose` names the call in the report, e.g. "generate_plan". Every call is recorded
+    there with its duration and token counts, also when it fails.
+    """
+    started = time.perf_counter()
+    try:
+        reply, usage = send(prompt, instruction, timeout)
+    except Exception:
+        record_llm_call(purpose, elapsed_ms(started), ok=False)
+        raise
+    record_llm_call(purpose, elapsed_ms(started), True, usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    return reply
+
+
+def send(prompt: str, instruction: str | None, timeout: float) -> tuple[str, dict]:
+    """The HTTP call itself. Returns the reply and the provider's token usage ({} when it gives none)."""
     api_url, model, api_key = llm_settings()
 
     messages = [{"role": "user", "content": prompt}]
@@ -59,10 +80,17 @@ def prompt_llm(prompt: str, instruction: str | None = None) -> str:
         messages.insert(0, {"role": "system", "content": instruction})
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
-    response = http.post(api_url, json={"model": model, "messages": messages}, headers=headers)
+    response = http.post(api_url, json={"model": model, "messages": messages}, headers=headers, timeout=timeout)
     if not response.is_success:
         raise RuntimeError(f"LLM API error from {api_url}: {response.status_code} - {response.text}")
-    return response.json()["choices"][0]["message"]["content"]
+    body = response.json()
+    if not body.get("choices"):
+        raise RuntimeError("LLM API returned no choices")
+    return body["choices"][0]["message"]["content"], body.get("usage") or {}
+
+
+def elapsed_ms(started: float) -> float:
+    return (time.perf_counter() - started) * 1000
 
 
 def strip_code_fences(reply: str) -> str:

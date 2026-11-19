@@ -12,8 +12,9 @@ similarity_threshold = 0.65
 candidate_limit = 10
 jev_template_detail = "select_only"
 jev_timeout_secs = 30
+jev_min_confidence = 0.85
 validate = true
-max_answer_data_chars = 4000
+sql_generation = "plan"
 
 [benchmark]
 ablations = ["full", "no_validation"]
@@ -26,10 +27,16 @@ repeats = 3
 """
 
 
-def test_the_real_config_file_loads():
+def test_the_real_config_file_loads_with_the_server_defaults():
     config = load_config()
+    pipeline = config.pipeline
+
+    assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
+    assert (pipeline.jev_template_detail, pipeline.jev_min_confidence) == ("full", 0.85)
+    assert config.ablations["full"].pipeline == pipeline
+    assert len(config.ablations) == 7
+    assert config.ablations["direct_validation_jev_full"].pipeline.sql_generation == "direct"
     assert config.benchmark.ablations
-    assert 0 <= config.pipeline.similarity_threshold <= 1
 
 
 def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
@@ -43,15 +50,37 @@ def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
     assert no_validation.repeats == 3
 
 
+def test_the_benchmark_reference_is_the_first_ablation_unless_set():
+    assert parse_config(BASE).benchmark.reference == "full"
+
+    with_reference = BASE.replace('ablations = ["full", "no_validation"]',
+                                  'ablations = ["full", "no_validation"]\nreference = "no_validation"')
+    assert parse_config(with_reference).benchmark.reference == "no_validation"
+
+
 @pytest.mark.parametrize("old, new", [
     ("similarity_threshold = 0.65", "similarity_threshold = 1.5"),   # out of range
     ("candidate_limit = 10", "candidate_limit = 0"),                 # out of range
+    ("jev_min_confidence = 0.85", "jev_min_confidence = 1.1"),       # out of range
     ('jev_template_detail = "select_only"', 'jev_template_detail = "everything"'),
+    ('sql_generation = "plan"', 'sql_generation = "magic"'),
     ("validate = true\n", ""),                                       # missing key
+    ("validate = true\n", "validate = true\nmax_answer_data_chars = 4000\n"),  # removed key
     ("validate = false", "validat = false"),                         # misspelled key in an ablation
+    ("repeats = 3", "repeats = 0"),
+    ("repeats = 3", "repeats = 2.0"),                                # not a whole number
+    ("repeats = 3", "repeats = true"),
     ('ablations = ["full", "no_validation"]', 'ablations = ["missing"]'),
+    ('ablations = ["full", "no_validation"]', 'ablations = ["full", "full"]'),
+    ('ablations = ["full", "no_validation"]', 'ablations = ["full"]\nreference = "no_validation"'),
 ])
 def test_a_bad_config_is_rejected(old, new):
     assert old in BASE
     with pytest.raises(ValueError):
         parse_config(BASE.replace(old, new))
+
+
+def test_an_ablation_name_must_be_usable_as_a_directory_name():
+    with pytest.raises(ValueError, match="may only contain letters"):
+        parse_config(BASE + '\n[ablations."no validation"]\n')
+    assert "with-dash_1" in parse_config(BASE + "\n[ablations.with-dash_1]\n").ablations

@@ -2,37 +2,35 @@
 
     1. embed the question
     2. look for a stored query template that fits it (Qdrant, then Jev)
-    3. reuse that template, or have the LLM write a new query plan
-    4. write the short text answer
+    3. reuse that template, or have the LLM write a new one
+    4. write the short text answer from the rows
+
+A template is a query plan (plan.py) or SQL with placeholders (direct.py), depending on
+`sql_generation` in config.toml. Everything else is the same for both kinds.
 
 `run_query` is the entry point for both the server and the benchmark.
 """
 
-import json
 import logging
 import time
+from collections.abc import Sequence
 
-from build_sql import build_sql
+from answer import format_answer
 from cache import embed, select_cached_template, store_template
 from config import PipelineConfig
 from db import query_db
-from llm import prompt_llm
+from direct import generate_sql
 from parameters import ExtractionError
 from plan import PlanError, generate_plan
-from report import QueryReport
+from report import QueryReport, current_report
 from resolve import resolve_parameters
 from validation import validate
 
 log = logging.getLogger(__name__)
 
-ANSWER_INSTRUCTION = (
-    "You answer questions about maritime vessel data. "
-    "The data provided is the result of a database search that was already filtered to match "
-    "the question, so every row in it is a match. "
-    "Using only the data provided, reply in 1-3 plain-text sentences. "
-    "Do not mention SQL, JSON or databases. "
-    "Only if the data is an empty list, say no matching vessels were found."
-)
+# The stage names for generating a template and resolving its parameters, per `sql_generation`.
+GENERATION_STAGE = {"plan": "plan_generation", "direct": "sql_generation"}
+RESOLVE_STAGE = {"plan": "plan_resolve", "direct": "sql_resolve"}
 
 
 def run_query(question: str, config: PipelineConfig) -> QueryReport:
@@ -41,6 +39,8 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
     The server passes [pipeline] from config.toml, the benchmark one of the [ablations].
     """
     report = QueryReport(question=question)
+    # While the pipeline runs, LLM calls and database queries are recorded in this report.
+    token = current_report.set(report)
     started = time.perf_counter()
     try:
         run_pipeline(question, config, report)
@@ -48,6 +48,8 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
         # The stage that was running when it went wrong tells where to look.
         report.path = "failed"
         report.error = f"{report.last_stage}: {error}"
+    finally:
+        current_report.reset(token)
     report.total_ms = round((time.perf_counter() - started) * 1000, 1)
     return report
 
@@ -65,59 +67,69 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
     if template is not None:
         try:
             with report.stage("template_resolve"):
-                reused_sql = build_sql(resolve_parameters(question, template))
-        except (PlanError, ExtractionError):
-            report.path = "cache_fallback"
+                reused_sql = resolve_parameters(question, template, cached=True)
+        except (PlanError, ExtractionError) as error:
+            # A database error is not caught here: it would fail for a new template too.
+            log.warning("cached parameter resolution failed; generating a new template: %s", error)
 
     if reused_sql is not None:
         # Reused templates skip validation on purpose: they were validated when first stored.
         with report.stage("db_query"):
             report.sql, report.rows = reused_sql, query_db(reused_sql)
+        report.jev_hit = True
         report.path = "cache_reuse"
     else:
         generate_new_sql(question, embedding, config, report)
-        if report.path != "cache_fallback":
-            report.path = "generated"
+        report.path = "generated" if template is None else "cache_fallback"
 
-    # 4. Write the short text answer. A failure here still returns the rows.
-    try:
-        with report.stage("answer"):
-            report.answer = write_answer(question, report.rows, config.max_answer_data_chars)
-    except Exception as error:
-        log.warning("answer generation failed: %s", error)
-        report.answer = "Here are the results I found."
+    # 4. Write the short text answer.
+    with report.stage("answer"):
+        report.answer = format_answer(report.rows)
+
+
+def generate(question: str, config: PipelineConfig, errors: Sequence[str] = ()) -> tuple[object, str]:
+    """The LLM writes a new template. Returns it with the corrected wording of the question.
+
+    Non-empty `errors` come from a failed validation attempt and are shown to the LLM.
+    """
+    if config.sql_generation == "direct":
+        return generate_sql(question, errors)
+    return generate_plan(question, errors)
 
 
 def generate_new_sql(question: str, embedding: list[float], config: PipelineConfig, report: QueryReport) -> None:
-    """The LLM writes a query plan, the plan becomes SQL, and the SQL runs."""
-    with report.stage("plan_generation"):
-        generated = generate_plan(question)
-    with report.stage("plan_resolve"):
-        draft_sql = build_sql(resolve_parameters(question, generated.query_plan))
+    """The LLM writes a template, the template becomes SQL, and the SQL runs."""
+    with report.stage(GENERATION_STAGE[config.sql_generation]):
+        template, corrected_question = generate(question, config)
+    with report.stage(RESOLVE_STAGE[config.sql_generation]):
+        draft_sql = resolve_parameters(question, template, cached=False)
+
+    def regenerate(errors: list[str]) -> tuple[str, object, str]:
+        """Validation calls this after a failed attempt, to start over from a new template."""
+        new_template, new_corrected_question = generate(question, config, errors)
+        new_sql = resolve_parameters(question, new_template, cached=False)
+        return new_sql, new_template, new_corrected_question
 
     if config.validate:
         with report.stage("validation"):
-            report.sql, report.rows, report.validation_retries = validate(draft_sql, question)
+            validated = validate(draft_sql, question, template, corrected_question, regenerate)
+        report.sql, report.rows, report.validation_retries = validated.sql, validated.rows, validated.retries
+        # After a retry, the template that produced the final SQL is the regenerated one.
+        template, corrected_question = validated.template, validated.corrected_question
     else:
         with report.stage("db_query"):
             report.sql, report.rows = draft_sql, query_db(draft_sql)
 
-    # Store the plan as a template for later questions. This is best-effort: the user
-    # still gets an answer when it fails, the cache just does not learn from this question.
-    corrected_question = generated.corrected_question.strip()
-    if report.sql != draft_sql:
-        log.warning("template not stored: validation changed the SQL, so the plan no longer matches it")
-    elif not corrected_question:
-        log.warning("template not stored: the LLM returned an empty corrected_question")
+    # Store the template for later questions. This is best-effort: the user still gets an
+    # answer when it fails, but the reason is reported because the cache stops learning.
+    corrected_question = corrected_question.strip()
+    if not corrected_question:
+        report.template_not_stored_reason = "the LLM returned an empty corrected_question"
     else:
         try:
-            store_template(question, corrected_question, embedding, generated.query_plan, config, report)
+            store_template(question, corrected_question, embedding, template, config, report)
             report.template_stored = True
         except Exception as error:
-            log.warning("template not stored: %s", error)
-
-
-def write_answer(question: str, rows: list[dict], max_data_chars: int) -> str:
-    """An LLM describes the rows in 1-3 sentences. It only sees the first part of large results."""
-    data = json.dumps(rows)[:max_data_chars]
-    return prompt_llm(f"Question: {question}\n\nData:\n{data}", ANSWER_INSTRUCTION)
+            report.template_not_stored_reason = f"storing the query template failed: {error}"
+    if report.template_not_stored_reason:
+        log.warning("template not stored: %s", report.template_not_stored_reason)
