@@ -21,7 +21,10 @@ def environment():
 
 @pytest.fixture
 def test_pipeline_config() -> PipelineConfig:
-    """The real pipeline settings, but with its own Qdrant collection that is removed afterwards."""
-    config = dataclasses.replace(load_config().pipeline, qdrant_collection="sql_queries_py_test")
+    """The real pipeline settings, but with its own Qdrant collection that is removed afterwards.
+
+    The benchmark and the server would otherwise empty or fill the real template cache.
+    """
+    config = dataclasses.replace(load_config().pipeline, qdrant_collection="sql_queries_test")
     yield config
     qdrant().delete_collection(config.qdrant_collection)

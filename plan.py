@@ -4,18 +4,26 @@ A plan says what to select, filter on and order by. Values that change from ques
 question (a vessel name, a date) can be marked as parameters. A plan whose parameter values
 are left open is a reusable template: a later, similar question only has to fill them in.
 
+A plan offers the same small template interface as direct.py's DirectTemplate (check,
+operators_for, literal_zone_names, to_sql, reusable_template, describe_for_jev), so
+resolve.py, cache.py and pipeline.py work with either kind.
+
 Reading order: the plan model, `generate_plan`, and at the bottom the LLM instruction.
 """
 
+import json
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
 
 from llm import prompt_llm, strip_code_fences
+from parameters import parse_day, parse_minute, parse_timestamp
 
 TEXT_FIELDS = {
     "type_of_mobile", "nav_status", "imo", "callsign", "name", "ship_type", "cargo_type",
-    "position_fixing_device", "destination", "eta", "data_source_type",
+    "position_fixing_device", "destination", "eta",
 }
 NUMERIC_FIELDS = {
     "latitude", "longitude", "rot", "sog", "cog", "heading", "width", "length", "draught",
@@ -23,8 +31,55 @@ NUMERIC_FIELDS = {
 }
 # "zone" is not a column: it is a spatial filter on a named point from the zone table.
 ALL_FIELDS = TEXT_FIELDS | NUMERIC_FIELDS | {"mmsi", "ts_raw", "zone"}
+# Fields that name one vessel, for the single-vessel lookups below.
+VESSEL_FIELDS = {"name", "mmsi", "callsign", "imo"}
 
 OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+
+# The fields each extractor can deliver a value for.
+EXTRACTOR_FIELDS = {
+    "vessel_name_from_db": {"name"},
+    "ship_type_from_db": {"ship_type"},
+    "zone_name_from_db": {"zone"},
+    "mmsi": {"mmsi"},
+    "callsign": {"callsign"},
+    "imo": {"imo"},
+    "number": NUMERIC_FIELDS,
+    "explicit_date": {"ts_raw"},
+    "date_range_start": {"ts_raw"},
+    "date_range_end": {"ts_raw"},
+}
+
+# What a column holds, so Jev can tell apart columns with similar names or meanings,
+# such as length and size_a.
+COLUMN_MEANING = {
+    "ts_raw": "report timestamp",
+    "type_of_mobile": "AIS transponder class",
+    "mmsi": "MMSI",
+    "latitude": "latitude",
+    "longitude": "longitude",
+    "nav_status": "navigational status",
+    "rot": "rate of turn",
+    "sog": "speed over ground",
+    "cog": "course over ground",
+    "heading": "heading, the direction the bow points",
+    "imo": "IMO number",
+    "callsign": "call sign",
+    "name": "vessel name",
+    "ship_type": "ship type or category",
+    "cargo_type": "cargo type",
+    "width": "vessel width",
+    "length": "vessel length",
+    "zone": "named zone",
+    "position_fixing_device": "position fixing device",
+    "draught": "draught",
+    "destination": "reported destination",
+    "eta": "estimated time of arrival",
+    "size_a": "GPS antenna distance to bow",
+    "size_b": "GPS antenna distance to stern",
+    "size_c": "GPS antenna distance to port",
+    "size_d": "GPS antenna distance to starboard",
+}
 
 
 class PlanError(Exception):
@@ -41,8 +96,8 @@ FieldName = Annotated[str, AfterValidator(known_field)]
 Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte"]
 # How a parameter's value is found in a new question, see parameters.py.
 Extractor = Literal[
-    "vessel_name_from_db", "ship_type_from_db", "zone_name_from_db", "mmsi", "number",
-    "explicit_date", "date_range_start", "date_range_end", "quoted_text",
+    "vessel_name_from_db", "ship_type_from_db", "zone_name_from_db", "mmsi", "callsign", "imo",
+    "number", "explicit_date", "date_range_start", "date_range_end",
 ]
 
 # The LLM must not invent keys, so unknown ones are an error.
@@ -55,6 +110,12 @@ class Parameter(BaseModel):
     extractor: Extractor
     # Set by the LLM for the question it was asked. Empty in a stored template.
     value: Any = None
+
+    @field_validator("extractor", mode="before")
+    @classmethod
+    def old_extractor_name(cls, extractor: Any) -> Any:
+        """Older templates in the shared Qdrant collection call `number` `numeric_comparison`."""
+        return "number" if extractor == "numeric_comparison" else extractor
 
 
 class Filter(BaseModel):
@@ -83,12 +144,115 @@ class QueryPlan(BaseModel):
     count: bool = False
     all: bool = False
 
+    # ---- The template interface (shared with direct.DirectTemplate) ----
+
+    def check(self) -> None:
+        """Rejects a template the LLM wrote inconsistently, before any value is extracted."""
+        # build_sql imports this module, so it is imported here and not at the top.
+        from build_sql import check_template
+
+        if not self.intent.strip():
+            raise PlanError("query template must include a non-empty intent")
+
+        extractors = {}
+        for parameter in self.parameters:
+            if not parameter.name.strip():
+                raise PlanError("query parameter names cannot be empty")
+            if parameter.name in extractors:
+                raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
+            # With two parameters of one kind, extraction could not tell which value goes where.
+            if parameter.extractor in extractors.values():
+                raise PlanError(f"query template can define at most one '{parameter.extractor}' parameter")
+            extractors[parameter.name] = parameter.extractor
+
+        used = set()
+        for filter in self.filters:
+            if filter.value is not None and filter.parameter is not None:
+                raise PlanError(f"{filter.field} filter cannot contain both a literal value and a parameter")
+            if filter.value is None and filter.parameter is None:
+                raise PlanError(f"{filter.field} filter must contain either a literal value or a parameter")
+            if filter.parameter is None:
+                continue
+            if filter.parameter not in extractors:
+                raise PlanError(f"filter references undefined query parameter '{filter.parameter}'")
+            extractor = extractors[filter.parameter]
+            if filter.field not in EXTRACTOR_FIELDS[extractor]:
+                raise PlanError(f"extractor '{extractor}' cannot provide a value for field '{filter.field}'")
+            used.add(filter.parameter)
+
+        for name in extractors:
+            if name not in used:
+                raise PlanError(f"query parameter '{name}' is not referenced by a filter")
+
+        check_template(self)
+
+    def operators_for(self, name: str) -> list[str]:
+        """The operators the parameter is compared with, e.g. ["gt"] for "faster than"."""
+        return [filter.operator for filter in self.filters if filter.parameter == name]
+
+    def literal_zone_names(self) -> list[str]:
+        """Zone names written into the plan as fixed values. They are checked against the question."""
+        return [filter.value for filter in self.filters if filter.field == "zone" and filter.parameter is None]
+
+    def to_sql(self, values: dict[str, Any], canonical_zones: dict[str, str] | None = None) -> str:
+        """The SQL with the resolved parameter values filled in.
+
+        `canonical_zones` maps a fixed zone name to its spelling in the database
+        ("aalborg havn" -> "AALBORG"), once resolve.py has checked it.
+        """
+        from build_sql import build_sql  # see check()
+
+        canonical_zones = canonical_zones or {}
+        plan = self.model_copy(deep=True)
+        for filter in plan.filters:
+            if filter.parameter is not None:
+                if filter.parameter not in values:
+                    raise PlanError(f"unresolved parameter '{filter.parameter}'")
+                filter.value = values[filter.parameter]
+                filter.parameter = None
+            elif filter.field == "zone" and filter.value in canonical_zones:
+                filter.value = canonical_zones[filter.value]
+        return build_sql(plan)
+
     def reusable_template(self) -> "QueryPlan":
         """The plan without this question's parameter values, as it is stored in Qdrant."""
         template = self.model_copy(deep=True)
         for parameter in template.parameters:
             parameter.value = None
         return template
+
+    def describe_for_jev(self, detail: str) -> str:
+        """How a candidate template is described to Jev, see `jev_template_detail` in config.toml."""
+        columns = ", ".join(f"{field} ({COLUMN_MEANING[field]})" for field in self.select)
+        if not columns:
+            columns = "* (whole reports)"
+        if detail == "select_only":
+            return f"Select {columns}"
+
+        extractors = {parameter.name: parameter.extractor for parameter in self.parameters}
+        filters = []
+        for filter in self.filters:
+            if filter.parameter is not None:
+                if filter.parameter in extractors:
+                    constraint = f"{camel_case(extractors[filter.parameter])} parameter"
+                else:
+                    constraint = "missing parameter"
+            elif filter.value is not None:
+                constraint = f"literal {json.dumps(filter.value, ensure_ascii=False)}"
+            else:
+                constraint = "missing constraint"
+            filters.append(f"{filter.field} {OPERATORS[filter.operator]} ({constraint})")
+
+        order = "none"
+        if self.order_by:
+            order = f"{self.order_by.field} {self.order_by.direction.upper()}"
+        limit = self.effective_limit()
+        return (
+            f"Select {columns}; filters: [{', '.join(filters)}]; count: {str(self.count).lower()}; "
+            f"all: {str(self.all).lower()}; order: {order}; limit: {'none' if limit is None else limit}"
+        )
+
+    # ---- Single-vessel lookups ----
 
     def is_single_vessel_identity_lookup(self) -> bool:
         """True for "the MMSI of the vessel named X" or "the name of the vessel with MMSI X".
@@ -106,10 +270,71 @@ class QueryPlan(BaseModel):
         selected = self.select[0]
         return (selected == "mmsi" and "name" in equals) or (selected == "name" and "mmsi" in equals)
 
+    def identifies_one_vessel(self) -> bool:
+        return any(filter.operator == "eq" and filter.field in VESSEL_FIELDS for filter in self.filters)
+
+    def is_vessel_lookup_at_a_moment(self) -> bool:
+        """One vessel at a minute or timestamp, such as "the speed of WISMAR on 2026-09-08 at 20:00".
+
+        A minute holds several reports, and the answer is the newest one.
+        """
+        at_a_moment = False
+        for filter in self.filters:
+            if filter.field == "ts_raw" and filter.operator == "eq" and isinstance(filter.value, str):
+                parsed = parse_ts_raw(filter.value)
+                if parsed is not None and parsed[0] != "day":
+                    at_a_moment = True
+        return not self.count and not self.all and self.identifies_one_vessel() and at_a_moment
+
+    def is_vessel_value_lookup(self) -> bool:
+        """One value of one vessel without a moment, such as "how long is WISMAR".
+
+        A vessel sends many reports, some incomplete, and a few may disagree, so the answer is
+        the most common value with placeholders such as NULL or "Unknown" ranked last. A user
+        who wants the value at a certain time asks for that time instead.
+        """
+        return (
+            not self.count
+            and not self.all
+            and len(self.select) > 0
+            and self.order_by is None
+            and self.identifies_one_vessel()
+            and not self.is_vessel_lookup_at_a_moment()
+            and self.effective_limit() == 1
+        )
+
+    def effective_order_by(self) -> OrderBy | None:
+        if self.order_by is None and self.is_vessel_lookup_at_a_moment():
+            return OrderBy(field="ts_raw", direction="desc")
+        return self.order_by
+
     def effective_limit(self) -> int | None:
-        if self.limit is None and self.is_single_vessel_identity_lookup():
+        if self.limit is None and (self.is_single_vessel_identity_lookup() or self.is_vessel_lookup_at_a_moment()):
             return 1
         return self.limit
+
+
+def parse_ts_raw(value: str) -> tuple[str, datetime] | None:
+    """Reads a ts_raw value as ("day", start), ("minute", start) or ("timestamp", moment).
+
+    A day or a minute stands for the whole period, so the precision is kept. None if the
+    value is none of the three ISO forms. The parsing itself lives in parameters.py.
+    """
+    day = parse_day(value)
+    if day:
+        return "day", datetime(day.year, day.month, day.day)
+    minute = parse_minute(value)
+    if minute:
+        return "minute", minute
+    moment = parse_timestamp(value)
+    if moment:
+        return "timestamp", moment
+    return None
+
+
+def camel_case(extractor: str) -> str:
+    """vessel_name_from_db -> VesselNameFromDb, the way the Rust version named extractors to Jev."""
+    return "".join(part.capitalize() for part in extractor.split("_"))
 
 
 class GeneratedPlan(BaseModel):
@@ -119,12 +344,22 @@ class GeneratedPlan(BaseModel):
     query_plan: QueryPlan
 
 
-def generate_plan(question: str) -> GeneratedPlan:
-    reply = prompt_llm(question, PLAN_INSTRUCTION)
-    return GeneratedPlan.model_validate_json(strip_code_fences(reply))
+def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan, str]:
+    """A new plan and the corrected question. `errors` come from a failed validation attempt."""
+    instruction = PLAN_INSTRUCTION
+    if errors:
+        instruction += (
+            "\n\nThe previous validation attempt failed with these errors. "
+            "Generate a new plan that addresses them:\n- " + "\n- ".join(errors)
+        )
+    reply = prompt_llm(question, instruction, purpose="generate_plan")
+    generated = GeneratedPlan.model_validate_json(strip_code_fences(reply))
+    return generated.query_plan, generated.corrected_question.strip()
 
 
-PLAN_INSTRUCTION = """Turn a question about AIS vessel reports into a reusable query template. Return ONLY JSON matching:
+# Copied word for word from the Rust version (plan.rs INSTRUCTION).
+PLAN_INSTRUCTION = """
+Turn a question about AIS vessel reports into a reusable query template. Return ONLY JSON matching:
 {
   "corrected_question": "the user's question with spelling and grammar corrected",
   "query_plan": {
@@ -150,7 +385,7 @@ query plan's interpretation.
 
 Use only the fields below. Never invent a field or write SQL.
 - Text fields: type_of_mobile, nav_status, imo, callsign, name, ship_type,
-  cargo_type, position_fixing_device, destination, eta, data_source_type
+  cargo_type, position_fixing_device, destination, eta
 - Spatial filter: zone (a named point from the zone table; matches AIS positions within 10 km)
 - Integer field: mmsi
 - Numeric fields: latitude, longitude, rot, sog, cog, heading, width, length,
@@ -162,11 +397,13 @@ Supported parameter extractors:
 - ship_type_from_db: one known ship type from ais_all.ship_type
 - zone_name_from_db: one known zone name from zone.name
 - mmsi: one nine-digit MMSI explicitly labeled in the question
+- callsign: one radio call sign explicitly labeled in the question, written in upper case
+- imo: one seven-digit IMO number explicitly labeled in the question; the value is the seven
+  digits as a string, without an "IMO" prefix
 - number: one number following an explicit comparison phrase
 - explicit_date: one explicit date or timestamp in the question
 - date_range_start and date_range_end: the two explicit endpoints when the question requests
   a date range; use both exactly once, in chronological order in the question
-- quoted_text: one quoted text value in the question
 
 Supported operators:
 - Text fields: eq, ne
@@ -174,8 +411,11 @@ Supported operators:
 - Numeric and mmsi fields: eq, ne, gt, gte, lt, lte
 - ts_raw: eq, ne, gt, gte, lt, lte
 
-For ts_raw, use YYYY-MM-DD for a whole calendar date, or
-YYYY-MM-DDTHH:MM:SS for a specific timestamp. The database stores this field as a
+For ts_raw, use YYYY-MM-DD for a whole calendar date, YYYY-MM-DDTHH:MM for a time given to
+the minute (it covers that whole minute), or YYYY-MM-DDTHH:MM:SS only when the question gives
+seconds. Never add seconds the question did not give: "2026-09-08 at 20:00" is
+"2026-09-08T20:00", not "2026-09-08T20:00:00". For one vessel at a time, use ts_raw eq; the
+newest report in that minute is returned, so do not set order_by or limit for it. The database stores this field as a
 timestamp without time zone; the original CSV timestamp format is DD/MM/YYYY HH:MM:SS.
 Use the field name ts_raw, not the original CSV heading "Timestamp".
 
@@ -195,8 +435,15 @@ Rules:
 - Every parameter must use exactly one supported extractor from the list above. Parameter
   names should describe the value, e.g. vessel_name, ship_type, mmsi, speed, or report_date.
 - Use vessel_name_from_db only for the name field, ship_type_from_db only for ship_type,
-  zone_name_from_db only for zone, mmsi only for the mmsi field, number only for numeric
-  comparison fields, and date extractors only for ts_raw. Use quoted_text only for text fields.
+  zone_name_from_db only for zone, mmsi only for the mmsi field, callsign only for the
+  callsign field, imo only for the imo field, number only for numeric comparison fields, and
+  date extractors only for ts_raw.
+- A call sign or IMO number in a filter changes from question to question: use its callsign or
+  imo parameter, not a literal filter value, unless the one-parameter-per-extractor rule
+  requires a literal. Keep a requested IMO value that is not seven digits (e.g. "Unknown") as a
+  literal filter value.
+- For other text fields, extract the requested value from natural language and use a literal
+  filter value. Never require the user to put values in quotation marks.
 - For a filter range such as "from DATE to DATE" or "between DATE and DATE", add two ts_raw
   filters and parameters using date_range_start and date_range_end respectively.
 - For a request with both a result count and a numeric comparison, keep the requested count in
@@ -238,6 +485,12 @@ Answer: {"corrected_question":"Show reports between 2026-09-08 and 2026-09-10.",
 
 Question: "show me the MMSI of the vessel named RODSAND"
 Answer: {"corrected_question":"Show me the MMSI of the vessel named RODSAND.","query_plan":{"intent":"Find a vessel MMSI by vessel name","select":["mmsi"],"parameters":[{"name":"vessel_name","extractor":"vessel_name_from_db","value":"RODSAND"}],"filters":[{"field":"name","operator":"eq","parameter":"vessel_name"}],"order_by":null,"limit":1,"count":false,"all":false}}
+
+Question: "find the mmsi of the vessel with IMO 9017769"
+Answer: {"corrected_question":"Find the MMSI of the vessel with IMO 9017769.","query_plan":{"intent":"Find a vessel MMSI by IMO number","select":["mmsi"],"parameters":[{"name":"imo_number","extractor":"imo","value":"9017769"}],"filters":[{"field":"imo","operator":"eq","parameter":"imo_number"}],"order_by":null,"limit":1,"count":false,"all":false}}
+
+Question: "what was the speed over ground of WISMAR on 2026-09-08 at 20:00"
+Answer: {"corrected_question":"What was the speed over ground of WISMAR on 2026-09-08 at 20:00?","query_plan":{"intent":"Find the speed over ground of a requested vessel at a requested time","select":["sog"],"parameters":[{"name":"vessel_name","extractor":"vessel_name_from_db","value":"WISMAR"},{"name":"report_time","extractor":"explicit_date","value":"2026-09-08T20:00"}],"filters":[{"field":"name","operator":"eq","parameter":"vessel_name"},{"field":"ts_raw","operator":"eq","parameter":"report_time"}],"order_by":null,"limit":null,"count":false,"all":false}}
 
 Question: "show all reports"
 Answer: {"corrected_question":"Show all reports.","query_plan":{"intent":"List all AIS reports","select":[],"parameters":[],"filters":[],"order_by":null,"limit":null,"count":false,"all":true}}

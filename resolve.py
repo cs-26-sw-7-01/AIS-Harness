@@ -1,122 +1,112 @@
-"""Fills in a plan's parameters, so that every filter ends up with a literal value.
+"""Fills in a template's parameters and returns the final SQL.
 
-A freshly generated plan already carries the values the LLM read from the question.
-A stored template has none, so they are extracted from the new question (parameters.py).
+Works for both kinds of template (QueryPlan and DirectTemplate), through the small
+interface they share: parameters, check(), operators_for(), literal_zone_names(),
+reusable_template() and to_sql(values, canonical_zones).
+
+There are two modes:
+- generated (cached=False): the template was just written by the LLM for this question,
+  so its parameters carry the values the LLM read. They are checked and normalised here,
+  without another LLM call.
+- cached (cached=True): the template comes from Qdrant and its stored values belong to an
+  older question, so they are ignored. Values are extracted from this question
+  (parameters.py), and slots that extraction cannot fill (NotFound or Ambiguous) get one
+  shared LLM call (fill_missing.py).
+
+PlanError or ExtractionError means "this template cannot answer the question"; the
+pipeline then generates a fresh plan. Database errors are passed on unchanged.
 """
 
 import math
 import re
-from datetime import datetime
 from typing import Any
 
 import parameters
-from plan import NUMERIC_FIELDS, TEXT_FIELDS, Parameter, PlanError, QueryPlan
-
-# The fields each extractor can deliver a value for.
-EXTRACTOR_FIELDS = {
-    "vessel_name_from_db": {"name"},
-    "ship_type_from_db": {"ship_type"},
-    "zone_name_from_db": {"zone"},
-    "mmsi": {"mmsi"},
-    "number": NUMERIC_FIELDS,
-    "explicit_date": {"ts_raw"},
-    "date_range_start": {"ts_raw"},
-    "date_range_end": {"ts_raw"},
-    "quoted_text": TEXT_FIELDS,
-}
+from fill_missing import MAX_CANDIDATES, Unresolved, fill_missing
+from parameters import DATABASE_EXTRACTORS, Ambiguous, ExtractionError, NotFound
+from plan import PlanError
 
 
-def resolve_parameters(question: str, template: QueryPlan) -> QueryPlan:
-    """Returns a copy of the plan in which every filter has a value and none has a parameter."""
-    check_plan(template)
-    plan = template.model_copy(deep=True)
+def resolve_parameters(question: str, template, cached: bool) -> str:
+    """The final SQL for `question`, with every parameter of `template` filled in."""
+    template.check()
 
-    values = {parameter.name: parameter_value(question, plan, parameter) for parameter in plan.parameters}
-    for filter in plan.filters:
-        if filter.parameter is not None:
-            filter.value = values[filter.parameter]
-            filter.parameter = None
-        if filter.field == "zone":
-            filter.value = check_zone(question, filter.value)
-    return plan
+    values = {}
+    unresolved = []
+    for parameter in template.parameters:
+        if not cached and parameter.value is not None:
+            values[parameter.name] = check_value(parameter.extractor, parameter.value)
+        elif parameter.extractor in DATABASE_EXTRACTORS:
+            candidates = parameters.database_candidates(question, parameter.extractor)
+            if not candidates:
+                raise NotFound(f"no known database value for '{parameter.name}'")
+            if len(candidates) == 1:
+                values[parameter.name] = candidates[0]
+            elif not cached:
+                raise Ambiguous()
+            elif len(candidates) > MAX_CANDIDATES:
+                raise ExtractionError("too many parameter candidates for compact extraction")
+            else:
+                unresolved.append(Unresolved(parameter.name, parameter.extractor, candidates))
+        else:
+            try:
+                values[parameter.name] = check_value(parameter.extractor, extract_value(question, template, parameter))
+            except (NotFound, Ambiguous):
+                # Only a missing or doubled value may ask the LLM. A broken value
+                # (time 25:00, "slower than" for a "faster than" template) must not be repaired.
+                if not cached:
+                    raise
+                unresolved.append(Unresolved(parameter.name, parameter.extractor, []))
 
+    # Zones the LLM wrote (fixed literals, or values it supplied while generating) must exist
+    # and be the zone the question names. Extracted zones come from the database already.
+    canonical_zones = {zone: check_zone(question, zone) for zone in template.literal_zone_names()}
+    if not cached:
+        for parameter in template.parameters:
+            if parameter.extractor == "zone_name_from_db" and parameter.value is not None:
+                values[parameter.name] = check_zone(question, values[parameter.name])
 
-def check_plan(plan: QueryPlan) -> None:
-    """The LLM wrote the plan, so check that it is consistent before trusting it."""
-    if not plan.intent.strip():
-        raise PlanError("query template must include a non-empty intent")
+    if unresolved:
+        values.update(fill_missing(question, template.reusable_template(), values, unresolved))
 
-    extractors = {}
-    for parameter in plan.parameters:
-        if not parameter.name.strip():
-            raise PlanError("query parameter names cannot be empty")
-        if parameter.name in extractors:
-            raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
-        # With two parameters of one kind, extraction could not tell which value goes where.
-        if parameter.extractor in extractors.values():
-            raise PlanError(f"query template can define at most one '{parameter.extractor}' parameter")
-        extractors[parameter.name] = parameter.extractor
-
-    used = set()
-    for filter in plan.filters:
-        if (filter.value is None) == (filter.parameter is None):
-            raise PlanError(f"{filter.field} filter must contain exactly one of a literal value or a parameter")
-        if filter.parameter is None:
-            continue
-        if filter.parameter not in extractors:
-            raise PlanError(f"filter references undefined query parameter '{filter.parameter}'")
-        extractor = extractors[filter.parameter]
-        if filter.field not in EXTRACTOR_FIELDS[extractor]:
-            raise PlanError(f"extractor '{extractor}' cannot provide a value for field '{filter.field}'")
-        used.add(filter.parameter)
-
-    for name in extractors:
-        if name not in used:
-            raise PlanError(f"query parameter '{name}' is not referenced by a filter")
+    check_date_range(template, values)
+    return template.to_sql(values, canonical_zones)
 
 
-def parameter_value(question: str, plan: QueryPlan, parameter: Parameter) -> Any:
-    if parameter.value is not None:
-        return check_value(parameter.extractor, parameter.value)
-    return extract_value(question, plan, parameter)
-
-
-def extract_value(question: str, plan: QueryPlan, parameter: Parameter) -> Any:
-    """The value for an empty parameter slot, taken from the question."""
+def extract_value(question: str, template, parameter) -> Any:
+    """The value for a slot that is not in the database (an MMSI, a number, a date)."""
     match parameter.extractor:
-        case "vessel_name_from_db":
-            return parameters.extract_vessel_name(question)
-        case "ship_type_from_db":
-            return parameters.extract_ship_type(question)
-        case "zone_name_from_db":
-            return parameters.extract_zone_name(question)
         case "mmsi":
             return parameters.extract_mmsi(question)
+        case "callsign":
+            return parameters.extract_callsign(question)
+        case "imo":
+            return parameters.extract_imo(question)
         case "explicit_date":
             return parameters.extract_single_date(question)
         case "date_range_start":
             return parameters.extract_date_range(question)[0]
         case "date_range_end":
             return parameters.extract_date_range(question)[1]
-        case "quoted_text":
-            return parameters.extract_quoted_text(question)
         case "number":
             operator, value = parameters.extract_numeric_comparison(question)
             # "slower than 5" must not fill a template that was written for "faster than".
-            for filter in plan.filters:
-                if filter.parameter == parameter.name and filter.operator != operator:
-                    raise PlanError(f"numeric comparison for parameter '{parameter.name}' does not match the template operator")
+            if any(expected != operator for expected in template.operators_for(parameter.name)):
+                raise ExtractionError("numeric comparison does not match the template operator")
             return value
+        case _:
+            raise PlanError(f"unknown extractor '{parameter.extractor}'")
 
 
 def check_value(extractor: str, value: Any) -> Any:
     """A value the LLM supplied must look like what its extractor would have produced.
 
-    The LLM sometimes writes a number as text ("245319000"), which is accepted and converted.
+    Returns it in database spelling. The LLM sometimes writes a number as text
+    ("245319000"), which is accepted and converted.
     """
     match extractor:
         case "mmsi":
-            if not re.fullmatch(r"\d{9}", str(value)):
+            if isinstance(value, bool) or not re.fullmatch(r"\d{9}", str(value)):
                 raise PlanError("parameter from 'mmsi' must be a nine-digit integer")
             return int(value)
         case "number":
@@ -127,10 +117,23 @@ def check_value(extractor: str, value: Any) -> Any:
             if isinstance(value, bool) or not math.isfinite(number):
                 raise PlanError("parameter from 'number' must be a finite number")
             return number
+        case "callsign":
+            # Stored call signs are upper case, some with one inner space ("OU 1234").
+            callsign = " ".join(value.split()) if isinstance(value, str) else ""
+            if not callsign:
+                raise PlanError("parameter from 'callsign' must be non-empty text")
+            # The one mixed-case stored value is the placeholder for a missing call sign.
+            return "Unknown" if callsign.lower() == "unknown" else callsign.upper()
+        case "imo":
+            # The imo column holds bare digits, so "IMO 9017769" and 9017769 both become "9017769".
+            text = str(value).strip() if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+            if text[:3].lower() == "imo":
+                text = text[3:].lstrip()
+            if not re.fullmatch(r"[0-9]{7}", text):
+                raise PlanError("parameter from 'imo' must be a seven-digit IMO number")
+            return text
         case "explicit_date" | "date_range_start" | "date_range_end":
-            try:
-                datetime.fromisoformat(value.strip())
-            except (AttributeError, ValueError):
+            if not isinstance(value, str) or parameters.as_moment(value.strip()) is None:
                 raise PlanError(f"parameter from '{extractor}' must be a valid ISO date or timestamp")
             return value.strip()
         case _:
@@ -140,20 +143,27 @@ def check_value(extractor: str, value: Any) -> Any:
 
 
 def check_zone(question: str, value: Any) -> str:
-    """A zone must exist in the database and be the zone the question names.
+    """A zone the LLM wrote must exist in the database and be the zone the question names.
 
     Without this check a misread zone name would silently return rows for another place.
     Returns the zone's name as the database spells it.
     """
     if not isinstance(value, str):
         raise PlanError("zone filters need a text value")
-    supplied = parameters.extract_zone_name(value)
-    in_question = parameters.extract_zone_name(question)
-    if supplied.lower() != in_question.lower():
-        raise PlanError(f"zone filter '{value}' does not match the zone in the question ('{in_question}')")
-    return in_question
+    named = parameters.database_candidates(value, "zone_name_from_db")
+    in_question = parameters.database_candidates(question, "zone_name_from_db")
+    if len(named) != 1 or named != in_question:
+        raise PlanError("fixed zone does not uniquely match the question")
+    return named[0]
 
 
-def is_number(value: Any) -> bool:
-    # In Python True and False are also ints, but they are not numbers here.
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def check_date_range(template, values: dict[str, Any]) -> None:
+    """The start of a date range must not come after its end, whoever supplied the values."""
+    moments = {}
+    for parameter in template.parameters:
+        if parameter.extractor in ("date_range_start", "date_range_end"):
+            moments[parameter.extractor] = parameters.as_moment(values[parameter.name])
+    start, end = moments.get("date_range_start"), moments.get("date_range_end")
+    if start and end and start > end:
+        raise PlanError("extracted date range is reversed")
+

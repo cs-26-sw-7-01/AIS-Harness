@@ -1,37 +1,45 @@
-"""The order of the pipeline's stages and its three paths, with every outside service faked."""
+"""The order of the pipeline's stages and its three paths, with every other module faked."""
 
 import dataclasses
+from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 import pipeline
+import report as report_module
 from config import load_config
 from parameters import ExtractionError
-from plan import GeneratedPlan, QueryPlan
+from plan import PlanError
 
-CONFIG = load_config().pipeline
+CONFIG = dataclasses.replace(load_config().pipeline, validate=True, sql_generation="plan")
 ROWS = [{"mmsi": 266331000}]
-PLAN = QueryPlan.model_validate({
-    "intent": "Find a vessel MMSI by vessel name",
-    "select": ["mmsi"],
-    "parameters": [{"name": "vessel_name", "extractor": "vessel_name_from_db", "value": "STENA GERMANICA"}],
-    "filters": [{"field": "name", "operator": "eq", "parameter": "vessel_name"}],
-})
-SQL = "SELECT DISTINCT mmsi FROM ais_all WHERE name = 'STENA GERMANICA' LIMIT 1"
+ANSWER = "Found 1 matching result: MMSI: 266331000."
 QUESTION = "what is the mmsi of the vessel STENA GERMANICA"
+# Templates are only passed along by the pipeline, so a name is enough here.
+PLAN, SECOND_PLAN, DIRECT, STORED = "plan", "second plan", "direct template", "stored template"
+SQL = {PLAN: "SELECT plan", SECOND_PLAN: "SELECT second_plan", DIRECT: "SELECT direct", STORED: "SELECT stored"}
 
 
 @pytest.fixture
 def fakes(monkeypatch):
     """Replaces every outside service. Returns the list of templates that were stored."""
     stored = []
+
+    def validate(sql, question, template, corrected_question, regenerate):
+        return SimpleNamespace(sql=sql, rows=ROWS, retries=0, template=template, corrected_question=corrected_question)
+
+    def store_template(question, corrected_question, embedding, template, config, report):
+        stored.append((corrected_question, template))
+
     monkeypatch.setattr(pipeline, "embed", lambda text: [0.1, 0.2])
     monkeypatch.setattr(pipeline, "select_cached_template", lambda question, embedding, config, report: None)
-    monkeypatch.setattr(pipeline, "generate_plan", lambda question: GeneratedPlan(corrected_question="Fixed?", query_plan=PLAN))
-    monkeypatch.setattr(pipeline, "validate", lambda sql, question: (sql, ROWS, 0))
+    monkeypatch.setattr(pipeline, "generate_plan", lambda question, errors=(): (PLAN, "Fixed?"))
+    monkeypatch.setattr(pipeline, "generate_sql", lambda question, errors=(): (DIRECT, "Fixed directly?"))
+    monkeypatch.setattr(pipeline, "resolve_parameters", lambda question, template, cached: SQL[template])
+    monkeypatch.setattr(pipeline, "validate", validate)
     monkeypatch.setattr(pipeline, "query_db", lambda sql: ROWS)
-    monkeypatch.setattr(pipeline, "prompt_llm", lambda prompt, instruction: "The MMSI is 266331000.")
-    monkeypatch.setattr(pipeline, "store_template", lambda *arguments: stored.append(arguments))
+    monkeypatch.setattr(pipeline, "store_template", store_template)
     return stored
 
 
@@ -39,68 +47,134 @@ def test_a_new_question_is_generated_validated_and_stored(fakes):
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.error) == ("generated", None)
-    assert (report.sql, report.rows, report.answer) == (SQL, ROWS, "The MMSI is 266331000.")
-    assert report.template_stored and len(fakes) == 1
+    assert (report.sql, report.rows, report.answer) == (SQL[PLAN], ROWS, ANSWER)
+    assert (report.template_stored, report.template_not_stored_reason) == (True, None)
+    assert fakes == [("Fixed?", PLAN)]
     assert list(report.stage_ms) == ["embed_question", "plan_generation", "plan_resolve", "validation", "answer"]
+    assert [span["stage"] for span in report.spans] == list(report.stage_ms)
+
+
+def test_direct_mode_uses_the_sql_generator_and_its_own_stage_names(fakes):
+    report = pipeline.run_query(QUESTION, dataclasses.replace(CONFIG, sql_generation="direct"))
+
+    assert (report.path, report.sql) == ("generated", SQL[DIRECT])
+    assert fakes == [("Fixed directly?", DIRECT)]
+    assert list(report.stage_ms) == ["embed_question", "sql_generation", "sql_resolve", "validation", "answer"]
 
 
 def test_validation_can_be_switched_off(fakes):
     report = pipeline.run_query(QUESTION, dataclasses.replace(CONFIG, validate=False))
 
-    assert report.path == "generated"
+    assert (report.path, report.sql, report.rows) == ("generated", SQL[PLAN], ROWS)
     assert "validation" not in report.stage_ms and "db_query" in report.stage_ms
+    assert report.template_stored
 
 
-def test_a_template_is_not_stored_when_validation_changed_the_sql(fakes, monkeypatch):
-    monkeypatch.setattr(pipeline, "validate", lambda sql, question: ("SELECT 1", ROWS, 0))
+def test_after_a_validation_retry_the_regenerated_template_is_stored(fakes, monkeypatch):
+    def generate_plan(question, errors=()):
+        return (SECOND_PLAN, "Second wording?") if errors else (PLAN, "Fixed?")
+
+    def validate(sql, question, template, corrected_question, regenerate):
+        new_sql, new_template, new_corrected_question = regenerate(["semantic validation failed: Contradiction"])
+        return SimpleNamespace(sql=new_sql, rows=ROWS, retries=1, template=new_template,
+                               corrected_question=new_corrected_question)
+
+    monkeypatch.setattr(pipeline, "generate_plan", generate_plan)
+    monkeypatch.setattr(pipeline, "validate", validate)
+
     report = pipeline.run_query(QUESTION, CONFIG)
 
-    assert report.sql == "SELECT 1"
-    assert not report.template_stored and fakes == []
+    assert (report.sql, report.validation_retries) == (SQL[SECOND_PLAN], 1)
+    assert fakes == [("Second wording?", SECOND_PLAN)]
+    assert report.template_stored
 
 
-def test_a_cached_template_is_reused_without_asking_the_llm_for_a_plan(fakes, monkeypatch):
-    monkeypatch.setattr(pipeline, "select_cached_template", lambda *arguments: PLAN.reusable_template())
-    monkeypatch.setattr(pipeline, "generate_plan", lambda question: pytest.fail("the LLM must not be asked for a plan"))
+def test_a_template_that_cannot_be_stored_still_gives_an_answer(fakes, monkeypatch):
+    def qdrant_is_down(*arguments):
+        raise ConnectionError("qdrant unreachable")
+
+    monkeypatch.setattr(pipeline, "store_template", qdrant_is_down)
+    report = pipeline.run_query(QUESTION, CONFIG)
+
+    assert (report.error, report.rows, report.template_stored) == (None, ROWS, False)
+    assert report.template_not_stored_reason == "storing the query template failed: qdrant unreachable"
+
+    monkeypatch.setattr(pipeline, "generate_plan", lambda question, errors=(): (PLAN, "  "))
+    report = pipeline.run_query(QUESTION, CONFIG)
+    assert report.template_not_stored_reason == "the LLM returned an empty corrected_question"
+
+
+def test_a_cached_template_is_reused_without_generating_or_validating(fakes, monkeypatch):
+    resolved = []
+
+    def resolve_parameters(question, template, cached):
+        resolved.append((template, cached))
+        return SQL[template]
+
+    monkeypatch.setattr(pipeline, "select_cached_template", lambda *arguments: STORED)
+    monkeypatch.setattr(pipeline, "resolve_parameters", resolve_parameters)
+    monkeypatch.setattr(pipeline, "generate_plan", lambda *arguments: pytest.fail("the LLM must not be asked for a plan"))
+    monkeypatch.setattr(pipeline, "validate", lambda *arguments: pytest.fail("reused templates are not validated"))
 
     report = pipeline.run_query(QUESTION, CONFIG)
 
-    assert (report.path, report.sql, report.rows) == ("cache_reuse", SQL, ROWS)
+    assert (report.path, report.sql, report.rows, report.answer) == ("cache_reuse", SQL[STORED], ROWS, ANSWER)
+    assert resolved == [(STORED, True)]
+    assert report.jev_hit and not report.template_stored and fakes == []
     assert list(report.stage_ms) == ["embed_question", "template_resolve", "db_query", "answer"]
 
 
-def test_a_template_that_cannot_be_filled_in_falls_back_to_generating(fakes, monkeypatch):
-    def cannot_fill_in(question, template):
-        if template.parameters[0].value is None:
-            raise ExtractionError("no matching value was found")
-        return template.model_copy(update={"filters": [], "all": True})
+@pytest.mark.parametrize("error", [ExtractionError("no matching value was found"), PlanError("unknown parameter")])
+def test_a_template_that_cannot_be_filled_in_falls_back_to_generating(fakes, monkeypatch, error):
+    def resolve_parameters(question, template, cached):
+        if cached:
+            raise error
+        return SQL[template]
 
-    monkeypatch.setattr(pipeline, "select_cached_template", lambda *arguments: PLAN.reusable_template())
-    monkeypatch.setattr(pipeline, "resolve_parameters", cannot_fill_in)
+    monkeypatch.setattr(pipeline, "select_cached_template", lambda *arguments: STORED)
+    monkeypatch.setattr(pipeline, "resolve_parameters", resolve_parameters)
 
     report = pipeline.run_query(QUESTION, CONFIG)
 
-    assert (report.path, report.error) == ("cache_fallback", None)
-    assert "plan_generation" in report.stage_ms
+    assert (report.path, report.error, report.sql) == ("cache_fallback", None, SQL[PLAN])
+    assert not report.jev_hit
+    assert fakes == [("Fixed?", PLAN)]
+    assert list(report.stage_ms) == ["embed_question", "template_resolve", "plan_generation", "plan_resolve",
+                                     "validation", "answer"]
+
+
+def test_a_database_error_while_filling_in_a_cached_template_is_not_a_fallback(fakes, monkeypatch):
+    def database_is_down(question, template, cached):
+        raise psycopg.OperationalError("database unreachable")
+
+    monkeypatch.setattr(pipeline, "select_cached_template", lambda *arguments: STORED)
+    monkeypatch.setattr(pipeline, "resolve_parameters", database_is_down)
+
+    report = pipeline.run_query(QUESTION, CONFIG)
+
+    assert (report.path, report.error) == ("failed", "template_resolve: database unreachable")
+    assert "plan_generation" not in report.stage_ms
 
 
 def test_a_failing_stage_is_reported_and_not_raised(fakes, monkeypatch):
-    def database_is_down(sql, question):
-        raise ConnectionError("database unreachable")
+    def validation_fails(*arguments):
+        raise RuntimeError("validation failed after max retries: a; b")
 
-    monkeypatch.setattr(pipeline, "validate", database_is_down)
+    monkeypatch.setattr(pipeline, "validate", validation_fails)
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert report.path == "failed"
-    assert report.error == "validation: database unreachable"
+    assert report.error == "validation: validation failed after max retries: a; b"
+    assert fakes == []
 
 
-def test_a_failing_answer_still_returns_the_rows(fakes, monkeypatch):
-    def llm_is_down(prompt, instruction):
-        raise RuntimeError("LLM API error")
+def test_the_report_is_the_current_report_only_while_the_pipeline_runs(fakes, monkeypatch):
+    def query_db(sql):
+        report_module.record_db_query("query", ms=3.21, ok=True, rows=len(ROWS))
+        return ROWS
 
-    monkeypatch.setattr(pipeline, "prompt_llm", llm_is_down)
-    report = pipeline.run_query(QUESTION, CONFIG)
+    monkeypatch.setattr(pipeline, "query_db", query_db)
+    report = pipeline.run_query(QUESTION, dataclasses.replace(CONFIG, validate=False))
 
-    assert (report.error, report.rows) == (None, ROWS)
-    assert report.answer == "Here are the results I found."
+    assert report.db_queries == [{"purpose": "query", "stage": "db_query", "ms": 3.2, "ok": True, "rows": 1}]
+    assert report_module.current_report.get() is None

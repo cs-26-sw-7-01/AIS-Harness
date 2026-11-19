@@ -5,22 +5,32 @@ Jev answers a multiple-choice question. The choices are the candidate templates 
 """
 
 import os
+from dataclasses import dataclass
 
 import httpx
 
 SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_MODEL = "jev-latest"
+# The Jev API accepts at most this many candidates per request.
+MAX_CANDIDATES = 254
 QUESTION_ID = "query_template"
 NONE_OPTION = "none"
 
 INSTRUCTIONS = (
     "Choose the best matching query template only if its requested result and every filter match "
-    "the user's question. Check every parameter slot: the question must contain a value that the "
-    "stated extractor can resolve for that slot. Parameter values may differ from prior questions "
-    "because slots are filled from the current question; do not treat them as fixed literals. "
-    "Choose none if a required value is absent, cannot be extracted by its stated extractor, is "
-    "ambiguous, or if the requested result, filter, operator, ordering, count behavior, or limit "
-    "differs. Do not select the closest approximate intent when any required part does not match."
+    "the user's question. Check every parameter slot: the question must contain a value for that "
+    "slot. Deterministic extraction is followed by one LLM extraction attempt, so you may select a "
+    "matching template when context distinguishes parameter roles, such as a vessel name from a "
+    "zone name. Parameter values may differ from prior questions because slots are filled from the "
+    "current question; do not treat them as fixed literals. Choose none if a required value is "
+    "absent, remains ambiguous even with context, requires multiple values in a single slot, or if "
+    "the requested result, filter, operator, ordering, count behavior, or limit differs. The "
+    "template returns exactly the columns it lists, each with its meaning in parentheses: it "
+    "matches only if the question asks for every listed column and for no other column. A template "
+    "that returns more, fewer, or different columns does not match, even when its intent sounds "
+    "similar; for example, vessel length is not a GPS antenna distance. Literal filter values are "
+    "fixed and must equal the value in the question. Do not select the closest approximate intent "
+    "when any required part does not match."
 )
 NONE_DESCRIPTION = "None of the supplied query templates safely matches the user's requested data and filters."
 
@@ -28,16 +38,28 @@ NONE_DESCRIPTION = "None of the supplied query templates safely matches the user
 http = httpx.Client()
 
 
-def select_candidate(question: str, candidates: dict[str, str], timeout_secs: int) -> str | None:
-    """Returns the id of the template Jev picked, or None when it picked "none".
+@dataclass
+class JevSelection:
+    # The id of the template Jev picked, or None when it picked "none".
+    choice: str | None
+    # How sure Jev is of its answer (0-1). The pipeline compares it with `jev_min_confidence`.
+    confidence: float
+    # The probability Jev gave to the choice it made (0-1).
+    choice_probability: float
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+def select_candidate(question: str, candidates: dict[str, str], timeout_secs: int) -> JevSelection:
+    """Asks Jev which template fits the question.
 
     `candidates` maps each template id to a description of that template.
     """
     api_key = os.getenv("TYPESAFE_API_KEY", "").strip()
     if not api_key:
         raise ValueError("TYPESAFE_API_KEY must be set to call Jev")
-    if not candidates or NONE_OPTION in candidates:
-        raise ValueError("Jev needs at least one candidate, and none of them may be called 'none'")
+    check_candidates(candidates)
 
     payload = {
         "model": os.getenv("JEV_MODEL", "").strip() or DEFAULT_MODEL,
@@ -59,9 +81,54 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
     if not response.is_success:
         raise RuntimeError(f"TypeSafe System One API returned {response.status_code}: {response.text}")
 
-    choice = response.json()["answers"][QUESTION_ID]["choice"]
-    if choice == NONE_OPTION:
-        return None
-    if choice not in candidates:
+    body = response.json()
+    answer = body.get("answers", {}).get(QUESTION_ID)
+    if answer is None:
+        raise RuntimeError("TypeSafe response did not include the query_template answer")
+    if answer.get("type") != "choice":
+        raise RuntimeError(f"TypeSafe returned answer type '{answer.get('type')}', expected 'choice'")
+
+    selection = check_selection(answer["choice"], answer["confidence"], answer["probabilities"], candidates)
+    usage = body.get("usage") or {}
+    selection.model = body.get("model")
+    selection.input_tokens = usage.get("input_tokens")
+    selection.output_tokens = usage.get("output_tokens")
+    return selection
+
+
+def check_candidates(candidates: dict[str, str]) -> None:
+    """A bad candidate list is our own bug, so it fails before the paid API is called."""
+    if not candidates:
+        raise ValueError("At least one query template candidate is required")
+    if len(candidates) > MAX_CANDIDATES:
+        raise ValueError(f"At most {MAX_CANDIDATES} query template candidates can be sent to Jev")
+    for candidate_id, description in candidates.items():
+        if not candidate_id.strip() or candidate_id == NONE_OPTION:
+            raise ValueError("Candidate IDs must be non-empty and cannot be 'none'")
+        if not description.strip():
+            raise ValueError(f"Candidate '{candidate_id}' must include a description")
+
+
+def check_selection(
+    choice: str, confidence: float, probabilities: dict[str, float], candidates: dict[str, str]
+) -> JevSelection:
+    """Checks Jev's answer, so that a malformed one is an error instead of a wrong reuse."""
+    if not is_probability(confidence):
+        raise RuntimeError("TypeSafe returned confidence outside the range 0 to 1")
+    if choice != NONE_OPTION and choice not in candidates:
         raise RuntimeError(f"TypeSafe returned unknown query template candidate '{choice}'")
-    return choice
+    if choice not in probabilities:
+        raise RuntimeError(f"TypeSafe did not return a probability for choice '{choice}'")
+    if not is_probability(probabilities[choice]):
+        raise RuntimeError("TypeSafe returned a choice probability outside the range 0 to 1")
+
+    return JevSelection(
+        choice=None if choice == NONE_OPTION else choice,
+        confidence=confidence,
+        choice_probability=probabilities[choice],
+    )
+
+
+def is_probability(value: object) -> bool:
+    """A number from 0 to 1. NaN fails both comparisons, so it is rejected too."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1

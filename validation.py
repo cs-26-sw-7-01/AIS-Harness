@@ -2,15 +2,20 @@
 
 One attempt has four steps:
   1. decompose   the question is split into structured parts, to strip noise from it
-  2. check SQL   an LLM compares the SQL with the question and may correct it
+  2. check SQL   an LLM checks that the SQL answers the question (it may not rewrite it)
   3. run         the SQL runs against the database
   4. semantics   an LLM judges whether the returned rows actually answer the question
 
-If step 4 says no, the whole attempt runs again with the failure added to step 1's prompt.
+If any step fails, its error is collected and the plan (or direct SQL) is generated again
+with all errors so far, through the `regenerate` callback from pipeline.py. That keeps this
+file free of plan code. After MAX_RETRIES retries it gives up.
 """
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -49,28 +54,71 @@ class CheckedSql(BaseModel):
 
 
 class SemanticsVerdict(BaseModel):
-    nli_label: str  # "entailment", "contradiction" or "neutral"
+    nli_label: Literal["entailment", "contradiction", "neutral"]
     reasoning: str
 
 
-def validate(sql: str, question: str) -> tuple[str, list[dict], int]:
-    """Returns the validated SQL, its rows, and how many retries were needed."""
-    errors = []
-    for retry in range(MAX_RETRIES + 1):
-        decomposed = decompose_question(question, errors).model_dump_json(indent=2)
+@dataclass
+class ValidationResult:
+    sql: str
+    rows: list[dict]
+    retries: int
+    # The template and corrected question of the attempt that produced `sql`. After a retry
+    # that is the regenerated template, and that one is what gets stored in the cache.
+    template: object
+    corrected_question: str
 
-        checked = check_sql(question, decomposed, sql)
-        if checked.error:
-            raise ValidationError(checked.error)
 
-        rows = query_db(checked.validated_sql)
+def validate(
+    sql: str,
+    question: str,
+    template: object,
+    corrected_question: str,
+    regenerate: Callable[[list[str]], tuple[str, object, str]],
+) -> ValidationResult:
+    """Validates the SQL, regenerating it after each failed attempt.
 
-        label = check_semantics(question, decomposed, checked.validated_sql, rows)
-        if label == "entailment":
-            return checked.validated_sql, rows, retry
-        errors.append(f"Semantic validation failed: {label}")
+    `regenerate(errors)` generates a new template with the errors so far and returns
+    (sql, template, corrected_question).
+    """
+    errors: list[str] = []
+    retries = 0
+    while True:
+        try:
+            rows = validate_attempt(sql, question, errors)
+            return ValidationResult(sql, rows, retries, template, corrected_question)
+        except Exception as error:
+            # Every failure counts: an LLM error, a bad reply, a database error or a verdict.
+            errors.append(str(error))
+            retries += 1
 
-    raise ValidationError("validation failed after max retries")
+        # Go back to generation. A failed regeneration also counts as a retry.
+        while True:
+            if retries > MAX_RETRIES:
+                raise ValidationError("validation failed after max retries: " + "; ".join(errors))
+            try:
+                sql, template, corrected_question = regenerate(list(errors))
+                break
+            except Exception as error:
+                errors.append(f"plan regeneration failed: {error}")
+                retries += 1
+
+
+def validate_attempt(sql: str, question: str, errors: list[str]) -> list[dict]:
+    """One attempt. Returns the rows, or raises with the reason the attempt failed."""
+    decomposed = decompose_question(question, errors).model_dump_json(indent=2)
+
+    problem = check_sql(question, decomposed, sql)
+    if problem is not None:
+        raise ValidationError(problem)
+
+    rows = query_db(sql)
+
+    verdict = check_semantics(question, decomposed, sql, rows)
+    if verdict.nli_label != "entailment":
+        # The reasoning tells the next generation what was wrong.
+        raise ValidationError(f"semantic validation failed: {verdict.nli_label.capitalize()}: {verdict.reasoning}")
+    return rows
 
 
 def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
@@ -81,41 +129,50 @@ def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
             "\nA previous attempt failed with the following errors. "
             "Correct the output accordingly:\n- " + "\n- ".join(errors) + "\n"
         )
-    reply = prompt_llm(question, instruction)
+    reply = prompt_llm(question, instruction, purpose="decompose_question")
     return DecomposedQuestion.model_validate_json(strip_code_fences(reply))
 
 
-def check_sql(question: str, decomposed: str, sql: str) -> CheckedSql:
+def check_sql(question: str, decomposed: str, sql: str) -> str | None:
+    """Returns what is wrong with the SQL, or None if it answers the question.
+
+    The validator may only judge the SQL. If it returns different SQL anyway, that counts as
+    an error: the SQL must come from the template, or the stored template would not match it.
+    """
     instruction = CHECK_SQL_INSTRUCTION.format(
         user_input=question, structured_user_input=decomposed, sql_query=sql, table_metadata=TABLE_METADATA
     )
-    reply = prompt_llm(question, instruction)
+    reply = prompt_llm(question, instruction, purpose="validate_sql")
     checked = CheckedSql.model_validate_json(strip_code_fences(reply))
 
-    # One line, so an unchanged query compares equal to the one that was sent in.
-    lines = [line.strip() for line in checked.validated_sql.splitlines()]
-    checked.validated_sql = " ".join(line for line in lines if line)
-    if not checked.validated_sql:
+    validated_sql = one_line(checked.validated_sql)
+    if not validated_sql:
         raise ValidationError("SQL validation response contained an empty validated_sql")
-    return checked
+    if checked.error is None and validated_sql != one_line(sql):
+        return f"SQL validator attempted to rewrite the query: {checked.reasoning}"
+    return checked.error
 
 
-def check_semantics(question: str, decomposed: str, sql: str, rows: list[dict]) -> str:
+def one_line(sql: str) -> str:
+    """The SQL on one line, so a query returned unchanged compares equal to the one sent in."""
+    lines = [line.strip() for line in sql.splitlines()]
+    return " ".join(line for line in lines if line)
+
+
+def check_semantics(question: str, decomposed: str, sql: str, rows: list[dict]) -> SemanticsVerdict:
     """Natural language inference: do the question (premise) and the result (hypothesis) agree?"""
     instruction = SEMANTICS_INSTRUCTION.format(
         user_input=question, structured_user_input=decomposed, table_metadata=TABLE_METADATA,
-        sql_data=json.dumps(rows)[:MAX_DATA_CHARS], sql_query=sql,
+        sql_data=json.dumps(rows, default=str)[:MAX_DATA_CHARS], sql_query=sql,
     )
-    reply = prompt_llm(question, instruction)
-    label = SemanticsVerdict.model_validate_json(strip_code_fences(reply)).nli_label
-    if label not in ("entailment", "contradiction", "neutral"):
-        raise ValidationError(f"unknown nli_label '{label}'")
-    return label
+    reply = prompt_llm(question, instruction, purpose="validate_semantics")
+    return SemanticsVerdict.model_validate_json(strip_code_fences(reply))
 
 
-# ---- The LLM instructions ----
+# ---- The LLM instructions, copied word for word from the Rust version ----
 
-DECOMPOSE_INSTRUCTION = """Decompose the free-text user input into structured parts for a ship-tracking query.
+DECOMPOSE_INSTRUCTION = """
+Decompose the free-text user input into structured parts for a ship-tracking query.
 
 Fields:
 - ship_name: name or identifier of a specific ship, or null if not mentioned
@@ -163,7 +220,8 @@ Output format:
 """
 
 # In the two templates below, {name} is filled in and {{ }} is a literal brace.
-CHECK_SQL_INSTRUCTION = """Your job is to determine whether the user_input AND the structured_user_input
+CHECK_SQL_INSTRUCTION = """
+Your job is to determine whether the user_input AND the structured_user_input
 correspond to the generated SQL query.
 
 The raw user_input:
@@ -179,21 +237,19 @@ Database metadata describing the semantics of the columns:
 {table_metadata}
 
 Rules:
-- If the query correctly answers the request, return it unchanged in "validated_sql"
-  and set "error" to null.
-- If the query is wrong but can be fixed, return the corrected query in "validated_sql",
-  and describe what you changed in "reasoning". Set "error" to null.
-- If the query cannot be fixed, return the original query in "validated_sql"
-  and explain why in "error".
-- "validated_sql" must be a non-empty SQL string on a single line, also when the query
-  is returned unchanged. Join the lines of a multi-line query with single spaces.
+- If the query correctly answers the request, return the original query unchanged in
+  "validated_sql" and set "error" to null.
+- If the query is wrong or cannot answer the request, return the original query unchanged
+  in "validated_sql", set "error" to a concise description of the problem, and explain it
+  in "reasoning". Do not rewrite, repair, or suggest replacement SQL.
+- "validated_sql" must be the exact SQL query supplied above, represented on one line.
 - "reasoning" must always be a plain JSON string.
 - "error" must be either a plain JSON string or null.
 - All three keys are required.
 
 Return exactly one JSON object with this structure:
 {{
-    "validated_sql": "SELECT ...",
+    "validated_sql": "{sql_query}",
     "reasoning": "Short explanation.",
     "error": null
 }}
@@ -201,7 +257,8 @@ Return exactly one JSON object with this structure:
 Do not include Markdown, code fences, or text outside the JSON object.
 """
 
-SEMANTICS_INSTRUCTION = """The premise is split into different sections.
+SEMANTICS_INSTRUCTION = """
+The premise is split into different sections.
 
 Your job is to determine whether the hypothesis semantically matches
 the premise using the rules of natural language inference.

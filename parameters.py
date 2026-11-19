@@ -1,26 +1,39 @@
 """Finds the values a query template needs in a question, without asking an LLM.
 
-Each `extract_...` function looks for one kind of value (an MMSI, a date, a vessel name).
-A template has one slot per kind of value, so finding none or finding several both raise
-ExtractionError: a wrong guess would silently answer a different question.
+Each `extract_...` function looks for one kind of value (an MMSI, a date, a call sign).
+A template has one slot per kind of value, so finding none raises NotFound and finding
+several raises Ambiguous: a wrong guess would silently answer a different question.
+Only those two may be handed to the LLM fallback (fill_missing.py). Any other
+ExtractionError means the question holds a broken value, such as the time 25:00, which
+must not be repaired.
 """
 
 import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 import db
 
 
 class ExtractionError(Exception):
-    """A value could not be found in the question."""
+    """A value could not be taken from the question."""
+
+
+class NotFound(ExtractionError):
+    def __init__(self, message: str = "no matching value was found"):
+        super().__init__(message)
+
+
+class Ambiguous(ExtractionError):
+    def __init__(self, message: str = "multiple matching values were found"):
+        super().__init__(message)
 
 
 def exactly_one(values: list):
     if not values:
-        raise ExtractionError("no matching value was found")
+        raise NotFound()
     if len(values) > 1:
-        raise ExtractionError("multiple matching values were found")
+        raise Ambiguous()
     return values[0]
 
 
@@ -28,11 +41,15 @@ def exactly_one(values: list):
 
 # A number (with an optional minus sign and decimals) or a run of letters and digits.
 # The minus only counts at the start of a number, so the date 2026-09-08 is three words.
-WORD = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?\b|\w+")
+WORD = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)*\b|\w+")
+# The same, but "12,5" is also one number. Only used to read comparison values, so that
+# the vessel name "12 5" still matches the words of "find vessel 12,5".
+WORD_WITH_DECIMAL_COMMA = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)*\b|\w+")
 
 
-def words(text: str) -> list[str]:
-    return WORD.findall(text.lower())
+def words(text: str, decimal_comma: bool = False) -> list[str]:
+    pattern = WORD_WITH_DECIMAL_COMMA if decimal_comma else WORD
+    return pattern.findall(text.lower())
 
 
 def find_phrase(tokens: list[str], phrase: list[str]) -> list[tuple[int, int]]:
@@ -58,21 +75,86 @@ def longest_matches(matches: list[tuple]) -> list[tuple]:
     return [match for match in matches if not overlaps_longer(match)]
 
 
-# ---- Numbers ----
+# ---- Identifiers: MMSI, IMO, call sign ----
 
-MMSI_FILLERS = {"is", "number", "no", "equals", "equal"}
+# Words that may sit between a label and its value, as in "IMO number 9548354".
+LABEL_FILLERS = {"is", "number", "no", "equals", "equal"}
 
 
 def extract_mmsi(question: str) -> int:
     """The nine-digit number after the word "mmsi"."""
     tokens = words(question)
     index = exactly_one([i for i, token in enumerate(tokens) if token == "mmsi"]) + 1
-    while index < len(tokens) and tokens[index] in MMSI_FILLERS:
+    while index < len(tokens) and tokens[index] in LABEL_FILLERS:
         index += 1
     if index == len(tokens) or not re.fullmatch(r"\d{9}", tokens[index]):
         raise ExtractionError("an MMSI of exactly nine digits must follow the MMSI label")
     return int(tokens[index])
 
+
+def identifier_tokens(text: str) -> list[str]:
+    """Runs of letters and digits in their original case: case helps spot a call sign."""
+    return re.findall(r"[^\W_]+", text)
+
+
+def extract_imo(question: str) -> str:
+    """The seven-digit number after "IMO", as in "IMO number 9548354" or "IMO9548354".
+
+    A label without a number after it ("what is the IMO of ...") names the requested column,
+    not a value, so it is not counted.
+    """
+    tokens = identifier_tokens(question)
+    values = []
+    for index, token in enumerate(tokens):
+        if token[:3].lower() != "imo":
+            continue
+        value = token[3:]
+        if not value:
+            following = [word for word in tokens[index + 1:] if word.lower() not in LABEL_FILLERS]
+            value = following[0] if following else ""
+        if value.isascii() and value.isdigit():
+            values.append(value)
+
+    imo = exactly_one(values)
+    if len(imo) != 7:
+        raise ExtractionError("IMO number must contain exactly seven digits")
+    return imo
+
+
+def extract_callsign(question: str) -> str:
+    """The call sign after "call sign" or "callsign", in upper case as the database stores it.
+
+    A call sign has no fixed shape, so the word after the label only counts when it does not
+    read as an ordinary word: it has a digit, or it is in capitals in a question that also
+    uses lower case. Anything else is NotFound, never a guess.
+    """
+    tokens = identifier_tokens(question)
+    label_ends = []
+    for index, token in enumerate(tokens):
+        if token.lower() == "callsign":
+            label_ends.append(index + 1)
+        elif token.lower() == "call" and index + 1 < len(tokens) and tokens[index + 1].lower() == "sign":
+            label_ends.append(index + 2)
+
+    index = exactly_one(label_ends)
+    while index < len(tokens) and tokens[index].lower() in LABEL_FILLERS:
+        index += 1
+    if index == len(tokens):
+        raise NotFound()
+
+    value = tokens[index]
+    has_digit = any(character.isdigit() for character in value)
+    in_capitals = any(c.islower() for c in question) and not any(c.islower() for c in value)
+    if (not value.isascii() or not 2 <= len(value) <= 10 or not (has_digit or in_capitals)
+            or value.lower() in ("mmsi", "imo")):
+        raise NotFound()
+    # "OU 1234": a number right after the value may be the rest of a spaced call sign.
+    if index + 1 < len(tokens) and tokens[index + 1].isdigit():
+        raise Ambiguous()
+    return value.upper()
+
+
+# ---- Numbers ----
 
 COMPARISONS = {
     "greater than": "gt", "more than": "gt", "faster than": "gt", "above": "gt", "over": "gt",
@@ -83,8 +165,11 @@ COMPARISONS = {
 
 
 def extract_numeric_comparison(question: str) -> tuple[str, float]:
-    """The operator and number of a phrase like "faster than 5": ("gt", 5.0)."""
-    tokens = words(question)
+    """The operator and number of a phrase like "faster than 5": ("gt", 5.0).
+
+    A decimal comma is accepted: "faster than 12,5" gives 12.5.
+    """
+    tokens = words(question, decimal_comma=True)
     matches = []
     for phrase, operator in COMPARISONS.items():
         for start, end in find_phrase(tokens, phrase.split()):
@@ -92,7 +177,7 @@ def extract_numeric_comparison(question: str) -> tuple[str, float]:
     _, end, operator = exactly_one(longest_matches(matches))
 
     try:
-        value = float(tokens[end])
+        value = float(tokens[end].replace(",", "."))
     except (IndexError, ValueError):
         raise ExtractionError("a number must follow the comparison phrase")
     if not math.isfinite(value):
@@ -100,23 +185,103 @@ def extract_numeric_comparison(question: str) -> tuple[str, float]:
     return operator, value
 
 
-# ---- Dates ----
+# ---- Date helpers, shared with build_sql.py ----
+# A value is a whole day ("2026-09-08"), a minute ("2026-09-08T20:00", which stands for
+# that whole minute) or an exact timestamp ("2026-09-08T20:00:58", maybe with fractions).
 
-# A date as 2026-09-08 or 08/09/2026, optionally followed by a time:
-# "2026-09-08T23:01:44", "2026-09-08 23:01:44" or "2026-09-08 at 23:01:44".
-DATE = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})(?:(?:T| at | )(\d{2}:\d{2}:\d{2}))?")
+def parse_with(value: str, formats: list[str]) -> datetime | None:
+    for format in formats:
+        try:
+            return datetime.strptime(value, format)
+        except ValueError:
+            pass
+    return None
+
+
+def parse_day(value: str) -> date | None:
+    """"2026-09-08" as a date, else None."""
+    moment = parse_with(value, ["%Y-%m-%d"])
+    return moment.date() if moment else None
+
+
+def parse_minute(value: str) -> datetime | None:
+    """"2026-09-08T20:00" (or with a space instead of T), else None."""
+    return parse_with(value, ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"])
+
+
+def parse_timestamp(value: str) -> datetime | None:
+    """"2026-09-08T20:00:58", optionally with fractional seconds or a space instead of T."""
+    return parse_with(value, ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f",
+                              "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f"])
+
+
+def as_moment(value: str) -> datetime | None:
+    """The first instant a day, minute or timestamp stands for, so they can be compared.
+
+    None when the value is none of the three. A day counts as midnight, a minute as its
+    first second.
+    """
+    day = parse_day(value)
+    if day:
+        return datetime(day.year, day.month, day.day)
+    return parse_minute(value) or parse_timestamp(value)
+
+
+def format_timestamp(moment: datetime) -> str:
+    """ISO text with seconds, and fractions only when there are some: "...T08:30:00.125"."""
+    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    if moment.microsecond % 1000 == 0 and moment.microsecond:
+        return text + f".{moment.microsecond // 1000:03d}"
+    if moment.microsecond:
+        return text + f".{moment.microsecond:06d}"
+    return text
+
+
+# ---- Dates in a question ----
+
+def parse_explicit_datetime(value: str) -> str | None:
+    """A timestamp written in the question, keeping its precision: minute or seconds."""
+    minute = parse_with(value, ["%Y-%m-%dT%H:%M"])
+    if minute:
+        return minute.strftime("%Y-%m-%dT%H:%M")
+    moment = parse_timestamp(value)
+    return format_timestamp(moment) if moment else None
 
 
 def extract_explicit_dates(question: str) -> list[str]:
-    """Every date in the question as an ISO string: "2026-09-08" or "2026-09-08T23:01:44"."""
+    """Every date in the question as ISO text: "2026-09-08", "2026-09-08T20:00" or with seconds.
+
+    Dates are written 2026-09-08 or 08/09/2026, and may be followed by a time, directly or
+    after "at". A date that does not exist (2026-02-30) is skipped, but a real date with a
+    broken time raises ExtractionError: dropping the time would widen the filter to a day.
+    """
+    tokens = question.split()
     dates = []
-    for day, time in DATE.findall(question):
-        day_format = "%Y-%m-%d" if "-" in day else "%d/%m/%Y"
-        try:
-            moment = datetime.strptime(f"{day} {time or '00:00:00'}", f"{day_format} %H:%M:%S")
-        except ValueError:
-            continue  # looks like a date but is not one, such as 2026-13-45
-        dates.append(moment.isoformat() if time else moment.date().isoformat())
+    index = 0
+    while index < len(tokens):
+        token = re.sub(r"^[^A-Za-z0-9/:.-]+|[^A-Za-z0-9/:.-]+$", "", tokens[index]).rstrip(".")
+
+        timestamp = parse_explicit_datetime(token)
+        day = parse_day(token) or parse_with(token, ["%d/%m/%Y"])
+        if timestamp:
+            dates.append(timestamp)
+        elif day:
+            day_text = day.strftime("%Y-%m-%d")
+            time_index = index + 1
+            if time_index < len(tokens) and tokens[time_index].lower() == "at":
+                time_index += 1
+            if time_index < len(tokens) and ":" in tokens[time_index]:
+                time = tokens[time_index].strip(",.;?!'\"()")
+                timestamp = parse_explicit_datetime(f"{day_text}T{time}")
+                if not timestamp:
+                    raise ExtractionError("explicit timestamp contains an invalid time")
+                dates.append(timestamp)
+                index = time_index
+            else:
+                dates.append(day_text)
+        elif ":" in token and "T" in token:
+            raise ExtractionError("invalid explicit timestamp")
+        index += 1
     return dates
 
 
@@ -128,23 +293,19 @@ def extract_date_range(question: str) -> tuple[str, str]:
     """The start and end of "between DATE and DATE", in the order they are written."""
     dates = extract_explicit_dates(question)
     if not dates:
-        raise ExtractionError("no matching value was found")
+        raise NotFound()
     if len(dates) != 2:
-        raise ExtractionError("a date range needs exactly two dates")
-    return dates[0], dates[1]
+        raise Ambiguous()
+    start, end = dates
+    if as_moment(start) > as_moment(end):
+        raise ExtractionError("date range start must not follow its end")
+    return start, end
 
 
-# ---- Text ----
+# ---- Values that must exist in the database ----
 
-def extract_quoted_text(question: str) -> str:
-    """The one value written in "double" or 'single' quotes."""
-    quoted = re.findall(r'"([^"]+)"|\'([^\']+)\'', question)
-    values = [(double or single).strip() for double, single in quoted]
-    return exactly_one([value for value in values if value])
-
-
-def extract_known_value(question: str, known: dict[str, list[str]]) -> str:
-    """The one value from `known` that the question mentions.
+def known_value_candidates(question: str, known: dict[str, list[str]]) -> list[str]:
+    """Every value from `known` that the question mentions, without guessing between them.
 
     `known` maps each value to its other spellings: {"KOEBENHAVN": ["Copenhagen"], ...}.
     """
@@ -157,55 +318,37 @@ def extract_known_value(question: str, known: dict[str, list[str]]) -> str:
 
     # The same value can match twice (by name and by another spelling), so count each once.
     mentioned = {value.lower(): value for _, _, value in longest_matches(matches)}
-    return exactly_one(list(mentioned.values()))
+    return sorted(mentioned.values(), key=str.lower)
 
 
-NAME_CUES = {"called", "name", "named", "vessel"}
-NAME_FILLERS = {"called", "is", "name", "named", "of", "the", "with"}
-NAME_STOP_WORDS = {"and", "at", "by", "for", "from", "in", "mmsi", "near", "on", "that", "which", "with"}
-VESSEL_WORDS = {"boat", "ship", "vessel"}
+def extract_known_value(question: str, known: dict[str, list[str]]) -> str:
+    return exactly_one(known_value_candidates(question, known))
 
 
-def extract_vessel_name_from_question(question: str) -> str:
-    """The name after a cue word: "the vessel named STENA GERMANICA on ..." gives STENA GERMANICA.
+def usable_zone_spellings(zones: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Drops other spellings shorter than three letters.
 
-    The name runs from the first word after the cue (and fillers like "named" or "the")
-    up to a stop word like "on", or to the end of the question.
+    Aliases such as "A" for the zone Aa match ordinary words in questions. A zone's own
+    name is kept however short it is.
     """
-    tokens = list(re.finditer(r"[\w'-]+", question))
-    lowered = [token.group().lower() for token in tokens]
-
-    names = {}
-    for index, word in enumerate(lowered):
-        if word not in NAME_CUES:
-            continue
-        first = index + 1
-        while first < len(lowered) and lowered[first] in NAME_FILLERS:
-            first += 1
-        end = first
-        while end < len(lowered) and lowered[end] not in NAME_STOP_WORDS:
-            end += 1
-        if end == first or lowered[first] in VESSEL_WORDS:
-            continue  # no name here, as in "the vessel with mmsi ..." or "name of the ship ..."
-        name = question[tokens[first].start():tokens[end - 1].end()]
-        names[name.lower()] = name
-
-    return exactly_one(list(names.values()))
+    return {name: [alias for alias in aliases if len(alias) >= 3] for name, aliases in zones.items()}
 
 
-# ---- Values that must exist in the database ----
-
-def extract_vessel_name(question: str) -> str:
-    """Tries the cue words first. Only if they find nothing, looks for a name the database knows."""
-    try:
-        return extract_vessel_name_from_question(question)
-    except ExtractionError:
-        return extract_known_value(question, {name: [] for name in db.load_vessel_names()})
+DATABASE_EXTRACTORS = {"vessel_name_from_db", "ship_type_from_db", "zone_name_from_db"}
 
 
-def extract_ship_type(question: str) -> str:
-    return extract_known_value(question, {ship_type: [] for ship_type in db.load_ship_types()})
+def database_candidates(question: str, extractor: str) -> list[str]:
+    """The database values of this kind that the question mentions, in database spelling.
 
-
-def extract_zone_name(question: str) -> str:
-    return extract_known_value(question, db.load_zone_names())
+    Vessel names are matched only against the database, never guessed from cue words like
+    "named", so an invented name is NotFound rather than a query for a missing vessel.
+    """
+    if extractor == "vessel_name_from_db":
+        known = {name: [] for name in db.load_vessel_names()}
+    elif extractor == "ship_type_from_db":
+        known = {ship_type: [] for ship_type in db.load_ship_types()}
+    elif extractor == "zone_name_from_db":
+        known = usable_zone_spellings(db.load_zone_names())
+    else:
+        raise ValueError(f"'{extractor}' is not a database extractor")
+    return known_value_candidates(question, known)

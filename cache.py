@@ -15,7 +15,8 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 
 import jev
 from config import PipelineConfig
-from plan import OPERATORS, QueryPlan
+from direct import DirectTemplate
+from plan import PlanError, QueryPlan
 from report import QueryReport
 
 # The embedding service returns vectors of this length.
@@ -46,7 +47,7 @@ def ensure_collection(name: str, erase: bool = False) -> None:
 
 def select_cached_template(
     question: str, embedding: list[float], config: PipelineConfig, report: QueryReport
-) -> QueryPlan | None:
+) -> QueryPlan | DirectTemplate | None:
     """The stored template that fits the question, or None."""
     with report.stage("qdrant_search"):
         points = qdrant().query_points(
@@ -56,24 +57,25 @@ def select_cached_template(
             limit=config.candidate_limit,
             with_payload=True,
         ).points
+    report.qdrant_candidates = len(points)
     report.top_similarity = max((point.score for point in points), default=None)
+    report.qdrant_hit = len(points) > 0
 
     # Similar questions often share one template, and Jev should see each template only once.
     templates = {}
     descriptions = {}
     seen = set()
     for index, point in enumerate(points):
-        try:
-            template = QueryPlan.model_validate(point.payload["query_template"])
-        except (ValidationError, KeyError, TypeError):
-            continue  # not a usable template
-        key = template.model_dump_json()
-        if not template.intent.strip() or key in seen:
+        template = parse_template((point.payload or {}).get("query_template"), config.sql_generation)
+        if template is None:
+            continue
+        key = template.reusable_template().model_dump_json()
+        if key in seen:
             continue
         seen.add(key)
         candidate_id = f"template_{index}"
         templates[candidate_id] = template
-        shape = describe_template(template, config.jev_template_detail)
+        shape = template.describe_for_jev(config.jev_template_detail)
         descriptions[candidate_id] = f"Intent: {template.intent}. Query shape and parameter slots: {shape}."
 
     report.jev_candidates = len(descriptions)
@@ -81,46 +83,55 @@ def select_cached_template(
         return None
 
     with report.stage("jev"):
-        chosen = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
-    return templates[chosen] if chosen else None
+        selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
+    below_min_confidence = selection.confidence < config.jev_min_confidence
+    report.jev = {
+        "selected": selection.choice is not None,
+        "confidence": selection.confidence,
+        "choice_probability": selection.choice_probability,
+        "below_min_confidence": below_min_confidence,
+        "input_tokens": selection.input_tokens,
+        "output_tokens": selection.output_tokens,
+    }
+
+    # An uncertain selection is not reused: a wrong template gives a wrong answer without
+    # any error, while generating new SQL only costs time.
+    if selection.choice is None or below_min_confidence:
+        return None
+    return templates[selection.choice]
 
 
-def describe_template(plan: QueryPlan, detail: str) -> str:
-    """How a candidate template is described to Jev, see `jev_template_detail` in config.toml."""
-    columns = ", ".join(plan.select) or "*"
-    if detail == "select_only":
-        return f"Select {columns}"
+def parse_template(stored: object, sql_generation: str) -> QueryPlan | DirectTemplate | None:
+    """A stored template of the kind `sql_generation` selects, or None when it is not usable.
 
-    extractors = {parameter.name: parameter.extractor for parameter in plan.parameters}
-    filters = []
-    for filter in plan.filters:
-        if filter.parameter is not None:
-            constraint = f"{extractors.get(filter.parameter, 'missing')} parameter"
-        else:
-            constraint = f"literal {filter.value}"
-        filters.append(f"{filter.field} {OPERATORS[filter.operator]} ({constraint})")
-
-    order = f"{plan.order_by.field} {plan.order_by.direction}" if plan.order_by else "none"
-    return (
-        f"Select {columns}; filters: [{', '.join(filters)}]; count: {plan.count}; "
-        f"all: {plan.all}; order: {order}; limit: {plan.effective_limit() or 'none'}"
-    )
+    The cache holds one kind. Templates of the other kind (left from before a config change)
+    do not parse and are skipped.
+    """
+    template_class = DirectTemplate if sql_generation == "direct" else QueryPlan
+    try:
+        template = template_class.model_validate(stored)
+    except (ValidationError, PlanError):
+        return None
+    if not template.intent.strip():
+        return None
+    return template
 
 
 def store_template(
     question: str, corrected_question: str, embedding: list[float],
-    plan: QueryPlan, config: PipelineConfig, report: QueryReport,
+    template: QueryPlan | DirectTemplate, config: PipelineConfig, report: QueryReport,
 ) -> None:
     """Saves a new template, indexed by the corrected wording of the question."""
     if corrected_question != question:
         with report.stage("store_embed"):
             embedding = embed(corrected_question)
 
-    template = plan.reusable_template()
+    # Without the values of this one question, so a later question fills in its own.
+    reusable = template.reusable_template()
     payload = {
         "question": corrected_question,
-        "intent": template.intent,
-        "query_template": template.model_dump(exclude_none=True),
+        "intent": reusable.intent,
+        "query_template": reusable.model_dump(exclude_none=True),
     }
     with report.stage("store_insert"):
         point = PointStruct(id=str(uuid.uuid4()), vector=embedding, payload=payload)
