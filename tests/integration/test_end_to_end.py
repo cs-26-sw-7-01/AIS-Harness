@@ -10,7 +10,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import benchmark
+import benchmark.main as main
 import scoring
 
 pytestmark = pytest.mark.integration
@@ -26,9 +26,9 @@ def golden_questions(ids: list[str]) -> list[dict]:
 
 def test_benchmark_run_answers_three_golden_questions(test_pipeline_config, tmp_path):
     questions = golden_questions(GOLDEN_IDS)
-    provenance = benchmark.collect_provenance()
+    provenance = main.collect_provenance()
 
-    benchmark.run_once(tmp_path, "full", test_pipeline_config, 1, questions, len(questions), provenance)
+    main.run_once(tmp_path, "full", test_pipeline_config, 1, questions, len(questions), provenance)
 
     run_file = json.loads((tmp_path / "full/run-01/run-01.json").read_text())
     run, records = run_file["run"], run_file["questions"]

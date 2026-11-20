@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import validation
+import src.validation.validation as validation
 
 SQL = "SELECT callsign FROM ais_all WHERE name = 'KAISA'"
 NEW_SQL = "SELECT callsign FROM ais_all WHERE name = 'KAISA' LIMIT 1"

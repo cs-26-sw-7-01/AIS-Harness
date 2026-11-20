@@ -1,4 +1,4 @@
-from summarize import by_question, summarize
+from benchmark.analysis.summarize import by_question, summarize
 
 
 def question(question_id, passed):

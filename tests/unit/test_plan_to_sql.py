@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 import plan as plan_module
-from build_sql import build_sql
+from src.sql_generation.build_sql import build_sql
 from plan import PlanError, QueryPlan, generate_plan
 
 ZONE_SQL = (

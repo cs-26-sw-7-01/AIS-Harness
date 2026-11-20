@@ -149,7 +149,7 @@ class QueryPlan(BaseModel):
     def check(self) -> None:
         """Rejects a template the LLM wrote inconsistently, before any value is extracted."""
         # build_sql imports this module, so it is imported here and not at the top.
-        from build_sql import check_template
+        from src.sql_generation.build_sql import check_template
 
         if not self.intent.strip():
             raise PlanError("query template must include a non-empty intent")
@@ -200,7 +200,7 @@ class QueryPlan(BaseModel):
         `canonical_zones` maps a fixed zone name to its spelling in the database
         ("aalborg havn" -> "AALBORG"), once resolve.py has checked it.
         """
-        from build_sql import build_sql  # see check()
+        from src.sql_generation.build_sql import build_sql  # see check()
 
         canonical_zones = canonical_zones or {}
         plan = self.model_copy(deep=True)

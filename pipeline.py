@@ -24,7 +24,7 @@ from parameters import ExtractionError
 from plan import PlanError, generate_plan
 from report import QueryReport, current_report
 from resolve import resolve_parameters
-from validation import validate
+from src.validation.validation import validate
 
 log = logging.getLogger(__name__)
 

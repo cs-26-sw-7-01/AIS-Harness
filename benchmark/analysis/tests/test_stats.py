@@ -1,6 +1,6 @@
 import pytest
 
-from stats import median, paired_bootstrap, t_interval
+from benchmark.analysis.stats import median, paired_bootstrap, t_interval
 
 
 def test_t_interval_matches_a_hand_calculation():
