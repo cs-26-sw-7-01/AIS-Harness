@@ -1,6 +1,6 @@
 import pytest
 
-from config import load_config, parse_config
+from src.core.config import load_config, parse_config
 
 BASE = """
 [server]

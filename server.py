@@ -10,9 +10,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from cache import ensure_collection
-from config import load_config
-from pipeline import run_query
+from src.caching.cache import ensure_collection
+from src.core.config import load_config
+from src.pipeline import run_query
 
 load_dotenv()
 config = load_config()

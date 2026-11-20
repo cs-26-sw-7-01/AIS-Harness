@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 import server
-from report import QueryReport
+from benchmark.report import QueryReport
 
 
 def test_query_endpoint_returns_rows_and_answer(monkeypatch):

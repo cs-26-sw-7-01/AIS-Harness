@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-import cache
-from config import load_config
-from jev import JevSelection
-from report import QueryReport
+import src.caching.cache as cache
+from src.core.config import load_config
+from src.core.jev import JevSelection
+from benchmark.report import QueryReport
 
 CONFIG = load_config().pipeline
 

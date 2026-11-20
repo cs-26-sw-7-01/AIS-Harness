@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from report import record_llm_call
+from benchmark.report import record_llm_call
 
 
 @dataclass

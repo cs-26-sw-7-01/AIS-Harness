@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-import benchmark
-from config import Ablation, load_config
-from report import QueryReport
+import benchmark.main as main
+from src.core.config import Ablation, load_config
+from benchmark.report import QueryReport
 
 PIPELINE = load_config().pipeline
 GOLDEN = {"id": "q001", "question": "what is the mmsi of X", "expected_data": [{"mmsi": 1}]}
@@ -54,22 +54,22 @@ def failed_report() -> QueryReport:
 # ---- Run order ----
 
 def test_run_order_gives_every_ablation_one_run_per_round_and_rotates():
-    assert benchmark.run_order({"full": 3, "no_validation": 3}) == [
+    assert main.run_order({"full": 3, "no_validation": 3}) == [
         ["full", "no_validation"], ["no_validation", "full"], ["full", "no_validation"],
     ]
 
 
 def test_run_order_stops_running_an_ablation_once_its_repeats_are_done():
-    assert benchmark.run_order({"full": 2, "no_validation": 4}) == [
+    assert main.run_order({"full": 2, "no_validation": 4}) == [
         ["full", "no_validation"], ["no_validation", "full"], ["no_validation"], ["no_validation"],
     ]
-    assert benchmark.run_order({}) == []
+    assert main.run_order({}) == []
 
 
 # ---- What a run file keeps about one question ----
 
 def test_a_correct_answer_is_recorded_with_its_score_time_calls_and_rows():
-    record = benchmark.question_record(1, GOLDEN, PIPELINE, "2026-11-19T10:00:00+01:00", answered_report([{"mmsi": 1}]))
+    record = main.question_record(1, GOLDEN, PIPELINE, "2026-11-19T10:00:00+01:00", answered_report([{"mmsi": 1}]))
 
     assert list(record) == ["index", "id", "question", "started_at", "outcome", "time", "llm", "db", "cache",
                             "validation", "sql", "answer", "data"]
@@ -90,19 +90,19 @@ def test_a_correct_answer_is_recorded_with_its_score_time_calls_and_rows():
     assert record["cache"]["jev"]["confidence"] == 0.4
     assert record["validation"] == {"enabled": PIPELINE.validate, "retries": 1}
     assert record["data"]["rows"] == [{"mmsi": 1}]
-    assert benchmark.status(record) == "correct"
+    assert main.status(record) == "correct"
 
 
 def test_a_wrong_answer_is_ok_but_does_not_pass():
-    record = benchmark.question_record(1, GOLDEN, PIPELINE, "now", answered_report([{"mmsi": 2}], path="cache_reuse"))
+    record = main.question_record(1, GOLDEN, PIPELINE, "now", answered_report([{"mmsi": 2}], path="cache_reuse"))
 
     assert (record["outcome"]["status"], record["outcome"]["path"]) == ("ok", "cache_reuse")
     assert record["outcome"]["passed"] is False and record["outcome"]["correct"] is False
-    assert benchmark.status(record) == "wrong"
+    assert main.status(record) == "wrong"
 
 
 def test_a_failed_question_records_the_stage_and_error_and_no_data():
-    record = benchmark.question_record(1, GOLDEN, PIPELINE, "now", failed_report())
+    record = main.question_record(1, GOLDEN, PIPELINE, "now", failed_report())
 
     assert record["outcome"] == {
         "status": "error", "path": "failed", "passed": False, "correct": None,
@@ -110,15 +110,15 @@ def test_a_failed_question_records_the_stage_and_error_and_no_data():
     }
     assert (record["sql"], record["answer"], record["data"]) == (None, None, None)
     assert (record["llm"]["input_tokens"], record["llm"]["output_tokens"]) == (None, None)
-    assert benchmark.status(record) == "error in jev"
+    assert main.status(record) == "error in jev"
 
 
 def test_the_summary_counts_questions_and_adds_jev_tokens_to_the_llm_tokens():
-    summary = benchmark.empty_summary()
+    summary = main.empty_summary()
     assert summary["all_tokens"] is None  # stays None when no provider reported tokens
 
     for report in (answered_report([{"mmsi": 1}]), answered_report([{"mmsi": 2}]), failed_report()):
-        benchmark.add_to_summary(summary, benchmark.question_record(1, GOLDEN, PIPELINE, "now", report))
+        main.add_to_summary(summary, main.question_record(1, GOLDEN, PIPELINE, "now", report))
 
     assert summary == {
         "questions": 3, "succeeded": 2, "failed": 1, "correct": 1,
@@ -136,9 +136,9 @@ def test_provenance_names_the_code_golden_set_and_models_but_no_secrets(monkeypa
     monkeypatch.setenv("LLM_MODEL", "")
     monkeypatch.setenv("LLM_API_KEY", "very-secret-key")
     monkeypatch.setenv("JEV_MODEL", " jev-latest ")
-    monkeypatch.setattr(benchmark, "git", lambda *arguments: "abc123" if arguments[0] == "rev-parse" else "")
+    monkeypatch.setattr(main, "git", lambda *arguments: "abc123" if arguments[0] == "rev-parse" else "")
 
-    provenance = benchmark.collect_provenance()
+    provenance = main.collect_provenance()
 
     assert list(provenance) == ["git", "golden_file", "golden_sha256", "llm", "jev_model"]
     assert provenance["git"] == {"commit": "abc123", "dirty": False}
@@ -152,9 +152,9 @@ def test_provenance_survives_missing_git_and_incomplete_llm_settings(monkeypatch
     monkeypatch.setenv("LLM_PROVIDER", "groq")
     monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.delenv("JEV_MODEL", raising=False)
-    monkeypatch.setattr(benchmark, "git", lambda *arguments: None)
+    monkeypatch.setattr(main, "git", lambda *arguments: None)
 
-    provenance = benchmark.collect_provenance()
+    provenance = main.collect_provenance()
 
     assert provenance["git"] == {"commit": None, "dirty": None}
     assert provenance["llm"] is None and provenance["jev_model"] is None
@@ -176,12 +176,12 @@ def fakes(monkeypatch, tmp_path):
         "question 3": failed_report,
     }
     erased = []
-    monkeypatch.setattr(benchmark, "RESULTS_DIR", tmp_path / "results")
-    monkeypatch.setattr(benchmark, "ensure_collection", lambda name, erase: erased.append((name, erase)))
-    monkeypatch.setattr(benchmark, "qdrant_points", lambda collection: 0)
-    monkeypatch.setattr(benchmark, "collect_provenance", lambda: PROVENANCE)
+    monkeypatch.setattr(main, "RESULTS_DIR", tmp_path / "results")
+    monkeypatch.setattr(main, "ensure_collection", lambda name, erase: erased.append((name, erase)))
+    monkeypatch.setattr(main, "qdrant_points", lambda collection: 0)
+    monkeypatch.setattr(main, "collect_provenance", lambda: PROVENANCE)
     monkeypatch.setattr(benchmark.scoring, "golden_set", lambda limit=None: questions[:limit])
-    monkeypatch.setattr(benchmark, "run_query", lambda question, config: reports[question]())
+    monkeypatch.setattr(main, "run_query", lambda question, config: reports[question]())
     return erased
 
 
@@ -191,7 +191,7 @@ def two_ablations() -> dict[str, Ablation]:
 
 
 def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
-    matrix_dir = benchmark.run_matrix(two_ablations(), reference="full", question_limit=None)
+    matrix_dir = main.run_matrix(two_ablations(), reference="full", question_limit=None)
 
     assert matrix_dir.parent == tmp_path / "results"
     files = sorted(str(path.relative_to(matrix_dir)) for path in matrix_dir.rglob("*") if path.is_file())
@@ -216,14 +216,14 @@ def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
     assert (run["ablation"], run["run"], run["complete"]) == ("full", 2, True)
     assert (run["qdrant_points_before"], run["qdrant_points_after"]) == (0, 0)
     assert run["config"] == dataclasses.asdict(PIPELINE)
-    assert run["golden_sha256"] == PROVENANCE["golden_sha256"] and run["isolation"] == benchmark.ISOLATION
+    assert run["golden_sha256"] == PROVENANCE["golden_sha256"] and run["isolation"] == main.ISOLATION
     assert [question["id"] for question in run_file["questions"]] == ["q1", "q2", "q3"]
     assert [question["outcome"]["passed"] for question in run_file["questions"]] == [True, False, False]
     assert run_file["summary"]["paths"] == {"generated": 1, "cache_reuse": 1, "failed": 1}
 
 
 def test_the_question_limit_is_recorded(fakes):
-    matrix_dir = benchmark.run_matrix({"full": Ablation(repeats=1, pipeline=PIPELINE)}, "full", question_limit=2)
+    matrix_dir = main.run_matrix({"full": Ablation(repeats=1, pipeline=PIPELINE)}, "full", question_limit=2)
 
     manifest = json.loads((matrix_dir / "manifest.json").read_text())
     run_file = json.loads((matrix_dir / "full/run-01/run-01.json").read_text())
@@ -242,10 +242,10 @@ def test_the_run_file_is_saved_after_every_question(fakes, monkeypatch, tmp_path
             seen.append((len(on_disk["questions"]), on_disk["run"]["complete"]))
         return answered_report([{"mmsi": 1}])
 
-    monkeypatch.setattr(benchmark, "run_query", run_query)
+    monkeypatch.setattr(main, "run_query", run_query)
     golden = benchmark.scoring.golden_set()
 
-    benchmark.run_once(tmp_path / "matrix", "full", PIPELINE, 1, golden, None, PROVENANCE)
+    main.run_once(tmp_path / "matrix", "full", PIPELINE, 1, golden, None, PROVENANCE)
 
     assert seen == [(1, False), (2, False)]
     assert not list(tmp_path.rglob("*.tmp")), "the temporary file is renamed, not left behind"
@@ -253,12 +253,12 @@ def test_the_run_file_is_saved_after_every_question(fakes, monkeypatch, tmp_path
 
 def test_the_analysis_scripts_read_the_results_unchanged(fakes):
     pytest.importorskip("scipy")
-    sys.path.insert(0, str(Path(benchmark.__file__).parent / "analysis"))
+    sys.path.insert(0, str(Path(main.__file__).parent / "analysis"))
     import mean_runs
     import results
     import summarize
 
-    matrix_dir = benchmark.run_matrix(two_ablations(), reference="no_validation", question_limit=None)
+    matrix_dir = main.run_matrix(two_ablations(), reference="no_validation", question_limit=None)
 
     run_files, warnings = results.load_runs(matrix_dir)
     assert {name: len(runs) for name, runs in run_files.items()} == {"full": 2, "no_validation": 1}

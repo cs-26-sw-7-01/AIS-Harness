@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-import db
+import src.core.db as db
 
 RUST_SCHEMA = Path("/home/user/rust-ref/crates/q2sql/src/database/schema.rs")
 

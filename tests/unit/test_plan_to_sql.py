@@ -10,9 +10,9 @@ import json
 import pytest
 from pydantic import ValidationError
 
-import plan as plan_module
-from build_sql import build_sql
-from plan import PlanError, QueryPlan, generate_plan
+import src.sql_generation.plan as plan_module
+from src.sql_generation.build_sql import build_sql
+from src.sql_generation.plan import PlanError, QueryPlan, generate_plan
 
 ZONE_SQL = (
     "ST_DWithin((CASE WHEN ais_all.latitude BETWEEN -90 AND 90 AND ais_all.longitude BETWEEN -180 AND 180 "

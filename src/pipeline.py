@@ -16,15 +16,15 @@ import time
 from collections.abc import Sequence
 
 from answer import format_answer
-from cache import embed, select_cached_template, store_template
-from config import PipelineConfig
-from db import query_db
-from direct import generate_sql
-from parameters import ExtractionError
-from plan import PlanError, generate_plan
-from report import QueryReport, current_report
-from resolve import resolve_parameters
-from validation import validate
+from src.caching.cache import embed, select_cached_template, store_template
+from src.core.config import PipelineConfig
+from src.core.db import query_db
+from src.sql_generation.direct import generate_sql
+from src.caching.parameters import ExtractionError
+from src.sql_generation.plan import PlanError, generate_plan
+from benchmark.report import QueryReport, current_report
+from src.caching.resolve import resolve_parameters
+from src.validation.validation import validate
 
 log = logging.getLogger(__name__)
 

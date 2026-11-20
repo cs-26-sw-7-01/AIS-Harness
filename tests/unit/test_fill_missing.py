@@ -8,9 +8,9 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-import fill_missing
-from fill_missing import Unresolved
-from plan import PlanError
+import src.caching.fill_missing as fill_missing
+from src.caching.fill_missing import Unresolved
+from src.sql_generation.plan import PlanError
 
 RUST_SOURCE = Path("/home/user/rust-ref/crates/q2sql/src/llm/extract_parameters.rs")
 

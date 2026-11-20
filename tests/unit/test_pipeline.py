@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
-import pipeline
-import report as report_module
-from config import load_config
-from parameters import ExtractionError
-from plan import PlanError
+import src.pipeline as pipeline
+import benchmark.report as report_module
+from src.core.config import load_config
+from src.caching.parameters import ExtractionError
+from src.sql_generation.plan import PlanError
 
 CONFIG = dataclasses.replace(load_config().pipeline, validate=True, sql_generation="plan")
 ROWS = [{"mmsi": 266331000}]

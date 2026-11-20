@@ -11,7 +11,7 @@ from functools import cache
 
 from psycopg_pool import ConnectionPool
 
-from report import record_db_query
+from benchmark.report import record_db_query
 
 
 @cache

@@ -1,7 +1,7 @@
 import pytest
 
 import results
-from categories import lookup_key, requested_data, temporal
+from benchmark.analysis.categories import lookup_key, requested_data, temporal
 
 # (question, expected row, static or time-dependent, lookup key, requested data)
 CASES = [

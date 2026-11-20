@@ -2,9 +2,9 @@ from datetime import datetime
 
 import pytest
 
-import db
-import parameters
-from parameters import Ambiguous, ExtractionError, NotFound
+import src.core.db as db
+import src.caching.parameters as parameters
+from src.caching.parameters import Ambiguous, ExtractionError, NotFound
 
 
 def test_words_keeps_numbers_whole_and_splits_dates():

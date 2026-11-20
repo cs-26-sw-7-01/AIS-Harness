@@ -13,11 +13,11 @@ from pydantic import ValidationError
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-import jev
-from config import PipelineConfig
-from direct import DirectTemplate
-from plan import PlanError, QueryPlan
-from report import QueryReport
+import src.core.jev as jev
+from src.core.config import PipelineConfig
+from src.sql_generation.direct import DirectTemplate
+from src.sql_generation.plan import PlanError, QueryPlan
+from benchmark.report import QueryReport
 
 # The embedding service returns vectors of this length.
 VECTOR_SIZE = 384

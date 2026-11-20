@@ -19,8 +19,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from db import TABLE_METADATA, query_db
-from llm import prompt_llm, strip_code_fences
+from src.core.db import TABLE_METADATA, query_db
+from src.core.llm import prompt_llm, strip_code_fences
 
 MAX_RETRIES = 3
 # The rows are pasted into a prompt, and a wrong query can return a huge result.
