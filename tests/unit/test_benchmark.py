@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 
 import benchmark.main as main
-from config import Ablation, load_config
-from report import QueryReport
+from src.core.config import Ablation, load_config
+from benchmark.report import QueryReport
 
 PIPELINE = load_config().pipeline
 GOLDEN = {"id": "q001", "question": "what is the mmsi of X", "expected_data": [{"mmsi": 1}]}
 PROVENANCE = {
     "git": {"commit": "abc123", "dirty": False},
     "golden_file": "golden_sample.json",
-    "golden_sha256": main.scoring.golden_sha256(),
+    "golden_sha256": benchmark.scoring.golden_sha256(),
     "llm": {"provider": "groq", "api_url": "https://llm.example", "model": "some-model"},
     "jev_model": "jev-latest",
 }
@@ -180,7 +180,7 @@ def fakes(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "ensure_collection", lambda name, erase: erased.append((name, erase)))
     monkeypatch.setattr(main, "qdrant_points", lambda collection: 0)
     monkeypatch.setattr(main, "collect_provenance", lambda: PROVENANCE)
-    monkeypatch.setattr(main.scoring, "golden_set", lambda limit=None: questions[:limit])
+    monkeypatch.setattr(benchmark.scoring, "golden_set", lambda limit=None: questions[:limit])
     monkeypatch.setattr(main, "run_query", lambda question, config: reports[question]())
     return erased
 
@@ -243,7 +243,7 @@ def test_the_run_file_is_saved_after_every_question(fakes, monkeypatch, tmp_path
         return answered_report([{"mmsi": 1}])
 
     monkeypatch.setattr(main, "run_query", run_query)
-    golden = main.scoring.golden_set()
+    golden = benchmark.scoring.golden_set()
 
     main.run_once(tmp_path / "matrix", "full", PIPELINE, 1, golden, None, PROVENANCE)
 

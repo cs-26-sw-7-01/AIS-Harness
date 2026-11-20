@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
-from cache import qdrant
-from config import PipelineConfig, load_config
+from src.caching.cache import qdrant
+from src.core.config import PipelineConfig, load_config
 
 ENV_FILE = Path(__file__).parents[2] / ".env"
 

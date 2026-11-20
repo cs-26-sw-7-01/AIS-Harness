@@ -2,7 +2,7 @@
 
 import json
 
-from scoring import MAX_STORED_ROWS, golden_set, golden_sha256, passes, rows_sha256, stored_rows
+from benchmark.scoring import MAX_STORED_ROWS, golden_set, golden_sha256, passes, rows_sha256, stored_rows
 
 EXPECTED = [{"mmsi": 266331000, "callsign": "SLDW"}]
 

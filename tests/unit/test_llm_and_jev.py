@@ -5,9 +5,9 @@ import json
 import httpx
 import pytest
 
-import jev
-import llm
-from report import QueryReport, current_report
+import src.core.jev as jev
+import src.core.llm as llm
+from benchmark.report import QueryReport, current_report
 
 
 class FakeHttp:

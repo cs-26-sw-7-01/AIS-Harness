@@ -18,8 +18,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
 
-from llm import prompt_llm, strip_code_fences
-from parameters import parse_day, parse_minute, parse_timestamp
+from src.core.llm import prompt_llm, strip_code_fences
+from src.caching.parameters import parse_day, parse_minute, parse_timestamp
 
 TEXT_FIELDS = {
     "type_of_mobile", "nav_status", "imo", "callsign", "name", "ship_type", "cargo_type",

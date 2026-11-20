@@ -21,10 +21,10 @@ import math
 import re
 from typing import Any
 
-import parameters
-from fill_missing import MAX_CANDIDATES, Unresolved, fill_missing
-from parameters import DATABASE_EXTRACTORS, Ambiguous, ExtractionError, NotFound
-from plan import PlanError
+import src.caching.parameters as parameters
+from src.caching.fill_missing import MAX_CANDIDATES, Unresolved, fill_missing
+from src.caching.parameters import DATABASE_EXTRACTORS, Ambiguous, ExtractionError, NotFound
+from src.sql_generation.plan import PlanError
 
 
 def resolve_parameters(question: str, template, cached: bool) -> str:

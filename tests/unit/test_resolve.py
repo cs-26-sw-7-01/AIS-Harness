@@ -11,11 +11,11 @@ import psycopg
 import pytest
 from pydantic import BaseModel
 
-import fill_missing
-import parameters
-from parameters import ExtractionError
-from plan import PlanError
-from resolve import check_value, resolve_parameters
+import src.caching.fill_missing as fill_missing
+import src.caching.parameters as parameters
+from src.caching.parameters import ExtractionError
+from src.sql_generation.plan import PlanError
+from src.caching.resolve import check_value, resolve_parameters
 
 
 class FakeParameter(BaseModel):

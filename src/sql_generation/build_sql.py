@@ -7,7 +7,7 @@ so a plan cannot smuggle in arbitrary SQL. Text values are quoted and numbers ar
 from datetime import datetime, timedelta
 from typing import Any
 
-from plan import NUMERIC_FIELDS, OPERATORS, TEXT_FIELDS, Filter, PlanError, QueryPlan, parse_ts_raw
+from src.sql_generation.plan import NUMERIC_FIELDS, OPERATORS, TEXT_FIELDS, Filter, PlanError, QueryPlan, parse_ts_raw
 
 MAX_LIMIT = 10_000
 

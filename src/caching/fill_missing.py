@@ -15,10 +15,10 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-import parameters
-from llm import prompt_llm, strip_code_fences
-from parameters import Ambiguous, ExtractionError, NotFound
-from plan import PlanError
+import src.caching.parameters as parameters
+from src.core.llm import prompt_llm, strip_code_fences
+from src.caching.parameters import Ambiguous, ExtractionError, NotFound
+from src.sql_generation.plan import PlanError
 
 TIMEOUT_SECONDS = 20
 MAX_INPUT_BYTES = 16_000
@@ -93,7 +93,7 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
     Being one of the candidates checks the value; the evidence ties it to this question.
     """
     # Imported here because resolve.py imports this module.
-    from resolve import check_value
+    from src.caching.resolve import check_value
 
     evidence = selection.evidence
     if not evidence.strip() or evidence not in question:

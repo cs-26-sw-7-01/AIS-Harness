@@ -12,7 +12,7 @@ import math
 import re
 from datetime import date, datetime
 
-import db
+import src.core.db as db
 
 
 class ExtractionError(Exception):

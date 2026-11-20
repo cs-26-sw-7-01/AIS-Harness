@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import benchmark.main as main
-import scoring
+import benchmark.scoring as scoring
 
 pytestmark = pytest.mark.integration
 

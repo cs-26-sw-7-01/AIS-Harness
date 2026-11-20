@@ -16,9 +16,9 @@ import sqlglot
 from pydantic import BaseModel
 from sqlglot import exp
 
-from db import TABLE_METADATA
-from llm import prompt_llm, strip_code_fences
-from plan import STRICT, Parameter, PlanError
+from src.core.db import TABLE_METADATA
+from src.core.llm import prompt_llm, strip_code_fences
+from src.sql_generation.plan import STRICT, Parameter, PlanError
 
 ALLOWED_RELATIONS = {"ais_all", "zone", "vessels"}
 FORBIDDEN_FUNCTION_PREFIXES = (

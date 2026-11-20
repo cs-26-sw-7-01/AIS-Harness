@@ -5,9 +5,9 @@ import json
 import pytest
 from pydantic import ValidationError
 
-import direct
-from direct import DirectTemplate, check_read_only_select
-from plan import PlanError
+import src.sql_generation.direct as direct
+from src.sql_generation.direct import DirectTemplate, check_read_only_select
+from src.sql_generation.plan import PlanError
 
 
 def template(sql: str, parameters: list | None = None) -> DirectTemplate:
