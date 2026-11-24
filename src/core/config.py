@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from pydantic.dataclasses import dataclass
 
-CONFIG_PATH = Path(__file__).parent / "config.toml"
+CONFIG_PATH = Path(__file__).resolve().parents[2] / "config.toml"
 
 # A misspelled key must fail loudly instead of being silently ignored.
 STRICT = ConfigDict(extra="forbid")

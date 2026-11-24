@@ -18,7 +18,21 @@ file is one topic and can be read from top to bottom. See
 
 ```
 python3 -m venv venv
+```
+
+Activate the virtual environment using the command for your shell:
+
+```sh
 source venv/bin/activate
+```
+
+```powershell
+.\venv\Scripts\Activate.ps1
+```
+
+Then install the dependencies:
+
+```
 pip install -r requirements.txt
 cp .env.example .env        # then fill it in
 ```
