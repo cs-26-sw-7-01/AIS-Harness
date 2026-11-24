@@ -1,4 +1,6 @@
 from locust import HttpUser, task, between 
+import time
+from get_question import get_question
 
 
 class WebsiteUser(HttpUser):
@@ -7,4 +9,4 @@ class WebsiteUser(HttpUser):
 
     @task
     def query(self):
-        self.client.post("/query")
+        self.client.post("/query", json={"prompt": get_question()})
