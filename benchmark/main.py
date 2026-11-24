@@ -22,12 +22,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-import benchmark.scoring as scoring
+from . import scoring
+from .report import QueryReport
 from src.caching.cache import ensure_collection, qdrant
 from src.core.config import Ablation, PipelineConfig, load_config
 from src.core.llm import llm_settings
 from src.pipeline import run_query
-from benchmark.report import QueryReport
 
 REPO_DIR = Path(__file__).parent
 RESULTS_DIR = REPO_DIR / "results"
