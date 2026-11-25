@@ -401,9 +401,9 @@ its run file.
 
 Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
 both. `uv add <package>` and `uv remove <package>` change both files, and `uv lock --upgrade`
-moves the pins to the newest versions. pytest is in the `dev` group and matplotlib, numpy and
-scipy in the `analysis` group. `uv sync` installs both groups; `uv sync --no-default-groups`
-installs only what the server needs.
+moves the pins to the newest versions. pytest and locust are in the `dev` group and matplotlib,
+numpy and scipy in the `analysis` group. `uv sync` installs both groups;
+`uv sync --no-default-groups` installs only what the server needs.
 
 | Package | Why |
 |---|---|
@@ -415,6 +415,7 @@ installs only what the server needs.
 | `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong; Rust used the `sqlparser` crate for the same job |
 | `python-dotenv` | Reads `.env` |
 | `pytest` | Tests |
+| `locust` | Load tests against a running server, in `tests/load_testing/` |
 | `matplotlib` | `benchmark/analysis/plot_run.py` charts |
 | `numpy`, `scipy` | `benchmark/analysis/stats.py`: t interval and bootstrap |
 

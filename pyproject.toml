@@ -23,6 +23,7 @@ analysis = [
     "scipy>=1.17.1",       # statistics
 ]
 dev = [
+    "locust>=2.47.0",  # load tests in tests/load_testing/
     "pytest>=9.2.0",
 ]
 

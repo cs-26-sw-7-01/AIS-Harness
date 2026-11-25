@@ -74,11 +74,13 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
 
     if reused_sql is not None:
         # Reused templates skip validation on purpose: they were validated when first stored.
+        log.info("SQL succesfully generated from template: %s", reused_sql)
         with report.stage("db_query"):
             report.sql, report.rows = reused_sql, query_db(reused_sql)
         report.jev_hit = True
         report.path = "cache_reuse"
     else:
+        log.info("Generating new SQL")
         generate_new_sql(question, embedding, config, report)
         report.path = "generated" if template is None else "cache_fallback"
 
