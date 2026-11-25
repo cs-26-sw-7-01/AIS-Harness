@@ -6,7 +6,7 @@ You only touch the pipeline and the config. The benchmark picks the new setting 
 
 ## 1. Add the field to `PipelineConfig`
 
-`config.py`:
+`src/core/config.py`:
 
 ```python
 @dataclass(config=STRICT)
@@ -33,7 +33,7 @@ Use the value that keeps the server's current behaviour, here `false`. Change it
 
 ## 3. Use the flag in the pipeline
 
-`pipeline.py`, in `generate_new_sql`. `config` is already in scope there, and `validate` is used the same way:
+`src/pipeline.py`, in `generate_new_sql`. `config` is already in scope there, and `validate` is used the same way:
 
 ```python
 if config.validate:
@@ -49,11 +49,11 @@ else:
         report.sql, report.rows = draft_sql, query_db(draft_sql)
 ```
 
-Wrap new work in `with report.stage("<name>"):`. Its time, and the LLM calls and database queries made inside it, then show up under that stage in the run files and in `analysis/plot_run.py`, without extra code. New LLM calls go through `llm.prompt_llm(..., purpose="<name>")` and new queries through `db.query_db`, which record themselves in the report.
+Wrap new work in `with report.stage("<name>"):`. Its time, and the LLM calls and database queries made inside it, then show up under that stage in the run files and in `benchmark/analysis/plot_run.py`, without extra code. New LLM calls go through `llm.prompt_llm(..., purpose="<name>")` and new queries through `db.query_db`, which record themselves in the report.
 
 ## 4. Optional: reject combinations that make no sense
 
-If the second layer only makes sense together with the first, add a check to `resolve_ablation` and `parse_config` in `config.py`. The simplest way is a small function that both call with the `PipelineConfig` they built:
+If the second layer only makes sense together with the first, add a check to `resolve_ablation` and `parse_config` in `src/core/config.py`. The simplest way is a small function that both call with the `PipelineConfig` they built:
 
 ```python
 def check_pipeline(pipeline: PipelineConfig, section: str) -> None:
@@ -80,7 +80,7 @@ limit = 3
 ```
 
 ```
-python benchmark.py
+uv run -m benchmark.main
 ```
 
 Try it on a few questions first with `limit = 3` and `repeats = 1`. Remove `limit` to run the whole golden set.
@@ -92,13 +92,13 @@ Try it on a few questions first with `limit = 3` and `repeats = 1`. Remove `limi
 - `tests/unit/test_pipeline.py` replaces every other module with a fake. Add a test that the new stage runs when the flag is on, for example by checking `"second_validation" in report.stage_ms`, and that it does not run when the flag is off.
 - The other tests load the real `config.toml` and need no change.
 
-Run the unit tests with `python -m pytest -q tests/unit`.
+Run the unit tests with `uv run pytest -q tests/unit`.
 
 ## Checklist
 
-- [ ] Field in `PipelineConfig` (`config.py`)
+- [ ] Field in `PipelineConfig` (`src/core/config.py`)
 - [ ] Key in `[pipeline]` with the current behaviour as its value (`config.toml`)
-- [ ] Flag used in the pipeline, with new work wrapped in `report.stage(...)` (`pipeline.py`)
-- [ ] Optional check in `config.py`
+- [ ] Flag used in the pipeline, with new work wrapped in `report.stage(...)` (`src/pipeline.py`)
+- [ ] Optional check in `src/core/config.py`
 - [ ] Ablation in `config.toml`, listed under `[benchmark]`
 - [ ] `BASE` in `tests/unit/test_config.py` updated, and a pipeline test for the new stage

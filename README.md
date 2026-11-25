@@ -1,421 +1,344 @@
 # Question to SQL with a query-template cache
 
-A server that answers natural-language questions about vessels (AIS data) with SQL. An LLM
-writes a query plan, the plan becomes SQL, and the SQL runs against the database. Every
-template that works is stored in Qdrant. A later question that resembles a stored one can
-reuse its template without asking the LLM to write SQL again.
+Answers natural-language questions about vessels (AIS data) with SQL. An LLM writes a query
+plan, the plan becomes SQL, and the SQL runs against the database. Every template that works is
+stored in Qdrant, so a later, similar question can reuse it without the LLM writing SQL again.
 
-The repository also contains the web interface in `frontend/`, where you ask a question and
-see the vessels in the answer on a map, and a benchmark that runs the pipeline on a golden set
-of questions and compares variants of the pipeline ("ablations") with statistics.
+The repository also holds the web interface (a chat box next to a map), a benchmark that
+compares variants of the pipeline, and a Kubernetes setup with a QoS experiment.
+
+```mermaid
+flowchart LR
+    UI["Frontend<br>Next.js + map"] -- "POST /query" --> API["Backend<br>FastAPI"]
+    API --> EMB["Embedding service"]
+    API --> QD[("Qdrant<br>template cache")]
+    API --> JEV["Jev<br>picks a template"]
+    API --> LLM["LLM<br>writes and checks SQL"]
+    API --> DB[("PostgreSQL<br>AIS data, read-only")]
+```
+
+**Contents:** [Quick start](#quick-start) · [Project layout](#project-layout) · [Setup](#setup) ·
+[Running](#running) · [How a question is answered](#how-a-question-is-answered) ·
+[Configuration](#configuration) · [Testing and evaluation](#testing-and-evaluation) ·
+[Dependencies](#dependencies)
+
+## Quick start
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+   (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or on Windows
+   `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`) and
+   [Node.js](https://nodejs.org) 20.9 or newer.
+2. In the repository root:
+
+   ```
+   uv sync                 # Python (the version in .python-version) and the packages, into .venv/
+   cp .env.example .env    # then fill it in, see Setup
+   uv run dev.py           # backend on port 8080, web interface on http://localhost:3000
+   ```
+
+Run every command from the repository root through `uv run`: it uses `.venv/` without activating
+it, and keeps it in line with `uv.lock`. Or activate `.venv/` and leave `uv run` out.
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `server.py` | The HTTP server: `POST /query` |
+| `src/pipeline.py` | The steps of answering a question, in order |
+| `src/core/` | Config (`config.py`) and the database, LLM and Jev clients (`db.py`, `llm.py`, `jev.py`) |
+| `src/caching/` | The template cache (`cache.py`) and filling in parameters (`parameters.py`, `resolve.py`, `fill_missing.py`) |
+| `src/sql_generation/` | Query plan to SQL (`plan.py`, `build_sql.py`) and direct mode (`direct.py`) |
+| `src/validation/` | The LLM checks of new SQL |
+| `answer.py` | The text answer, formatted from the rows |
+| `config.toml` | The settings that are not secret; `.env` holds the secrets |
+| `frontend/` | The web interface (Next.js) |
+| `benchmark/` | The benchmark (`main.py`), golden set, scoring, the run report (`report.py`) and `analysis/` |
+| `tests/` | Unit and integration tests, and the Locust load test |
+| `Dockerfile`, `frontend/Dockerfile` | The container images |
+| `deploy/` | The Kubernetes setup and the QoS experiment |
+| `dev.py` | Starts the backend and the frontend together |
+| `docs/` | How to add a pipeline setting |
 
 Each file is one topic and can be read from top to bottom.
 
-## Install
+## Setup
 
-The project uses [uv](https://docs.astral.sh/uv/), which installs the right Python version and
-the exact package versions in `uv.lock` for you. Install uv once, using the command for your
-system ([other ways](https://docs.astral.sh/uv/getting-started/installation/)):
+### `.env`
 
-```sh
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+The secrets and per-machine settings, never committed. `.env.example` lists them all, with
+comments on choosing an LLM and a model. Empty values count as not set.
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
+| Settings | For |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL with the AIS data, reached over Tailscale |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_API_URL` | The LLM, see below |
+| `TYPESAFE_API_KEY`, `JEV_MODEL` | Jev, [TypeSafe's System One API](https://docs.typesafe.ai/introduction) (key in the [TypeSafe console](https://console.typesafe.ai/keys)); `JEV_MODEL` defaults to `jev-latest` |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant, which stores the templates |
+| `EMBED_URL` | The embedding service, which turns a question into a vector |
 
-Then, in the repository root:
+The database must already exist with its data; this code only reads it, over read-only
+connections.
 
-```
-uv sync                     # installs Python (the version in .python-version) and the dependencies into .venv/
-cp .env.example .env        # then fill it in
-```
+### LLM
 
-The web interface also needs [Node.js](https://nodejs.org) 20.9 or newer. `uv run dev.py`
-installs its npm packages, see [Run the app](#run-the-app).
+Every LLM call goes through `prompt_llm` in `src/core/llm.py`, which calls the provider's
+OpenAI-compatible chat API and times out after 120 s unless the caller sets less.
 
-Run the commands in this README from the repository root, through `uv run`. It uses `.venv/`
-without activating it, and first brings it up to date with `uv.lock`, so nothing needs
-reinstalling after a pull that changed the dependencies. To type `python` or `pytest` directly
-instead, activate `.venv/` like any virtual environment (`source .venv/bin/activate`, or
-`.venv\Scripts\Activate.ps1` on Windows).
-
-`.env` holds the secrets and per-machine settings, and is never committed:
-
-- the database (`DB_*`), reached over Tailscale
-- the LLM (`LLM_PROVIDER`, `LLM_API_KEY`, optionally `LLM_MODEL`)
-- Jev (`TYPESAFE_API_KEY`, optionally `JEV_MODEL`)
-- Qdrant (`QDRANT_URL`, `QDRANT_API_KEY`)
-- the embedding service (`EMBED_URL`)
-
-The comments in `.env.example` explain how to pick a provider and model. Settings that are
-not secret live in `config.toml`, see [Configuration](#configuration).
-
-The database must already exist with its data. This code only reads from it, over read-only
-connections. `database/migrations/` is kept as a reference for how the tables and the
-`vessels` view were made; nothing here runs it.
-
-### LLM providers
-
-All LLM calls go through `prompt_llm` in `llm.py`, which calls the provider's
-OpenAI-compatible chat completions endpoint. A call times out after 120 seconds unless it sets
-a shorter limit.
-
-| `LLM_PROVIDER` | Default model | API key |
+| `LLM_PROVIDER` | Default model | Key |
 |---|---|---|
 | `groq` (default) | `openai/gpt-oss-20b` | [console.groq.com/keys](https://console.groq.com/keys) |
 | `gemini` | `gemini-3.5-flash-lite` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `xai` | `grok-4.7` | [console.x.ai](https://console.x.ai) |
 | `cerebras` | `gpt-oss-120b` | [cloud.cerebras.ai](https://cloud.cerebras.ai) |
 | `openrouter` | `openai/gpt-oss-20b` | [openrouter.ai/keys](https://openrouter.ai/keys) |
-| `claude` | see `PROVIDERS` in `llm.py` | an Anthropic API key |
-| `ollama` | `gemma4:e4b` | not needed, runs locally (`ollama pull gemma4:e4b` first) |
+| `claude` | `claude-sonnet-5-5` | an Anthropic API key |
+| `ollama` | `gemma4:e4b` | none; runs locally (`ollama pull <model>` first) |
 
-Empty values in `.env` count as not set. To support another provider, add one line to
-`PROVIDERS` in `llm.py`.
+`LLM_MODEL` picks another model, and `LLM_API_URL` another address with the same API, such as an
+Ollama on another machine. A new provider is one line in `PROVIDERS`.
 
-### Jev
+## Running
 
-Jev chooses among the stored templates that Qdrant found. It is
-[TypeSafe's System One API](https://docs.typesafe.ai/introduction): create a key in the
-[TypeSafe console](https://console.typesafe.ai/keys) and set `TYPESAFE_API_KEY`. `JEV_MODEL`
-is optional and defaults to `jev-latest`.
-
-## Run the app
+### Everything
 
 ```
-uv run dev.py
+uv run dev.py                                            # backend :8080, frontend http://localhost:3000
+uv run dev.py --backend-port 8081 --frontend-port 3001   # when a port is taken
 ```
 
-This starts the backend on port 8080 and the web interface on http://localhost:3000, and stops
-both on Ctrl+C. The backend restarts when a Python file changes, and the page reloads when the
-frontend code changes. The frontend's npm packages are installed first when they are missing or
-out of date. If a port is taken by another program, it says so; choose other ports with
-`uv run dev.py --backend-port 8081 --frontend-port 3001`. The next two sections run each part on
-its own.
+It installs the frontend's npm packages when needed, restarts the backend when a Python file
+changes, reloads the page when the frontend changes, and stops both on Ctrl+C.
 
-## Run the server
+### Backend only
 
 ```
-uv run uvicorn server:app --port 8080
-```
-
-At startup the server creates the Qdrant collection if it does not exist.
-
-```
+uv run uvicorn server:app --port 8080     # or: uv run server.py, on the address in config.toml
 curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
      -d '{"prompt": "what is the call sign of the vessel with IMO 9380673"}'
 ```
 
-The response is `{"vessels": [<rows>], "answer": "<text answer>"}`. A pipeline failure gives
-status 500 with the failing stage and the error in `detail`. FastAPI serves the API
-description at `/docs`.
+The answer is `{"vessels": [<rows>], "answer": "<text>"}`; a failure is status 500 with the
+failing stage in `detail`. The API description is at `/docs`. At startup the server creates the
+Qdrant collection if it is missing. Every log line carries a request id, which the frontend sends
+with its question, so a question can be followed from the browser into the server logs.
 
-## Run the frontend
-
-The web interface in `frontend/` is a Next.js app (React and TypeScript, with MapLibre for the
-map). With the server running:
+### Frontend only
 
 ```
-cd frontend
-npm ci          # once, and again after package-lock.json changes
-npm run dev     # http://localhost:3000
+cd frontend && npm ci && npm run dev     # http://localhost:3000
 ```
 
-It sends each question to the server at `http://localhost:8080`, or at `NEXT_PUBLIC_API_URL`
-when that is set (`frontend/lib/sendQuery.ts`), and shows the answer next to a map of the rows
-that have a position.
+A Next.js app (React, TypeScript, MapLibre). It sends questions to `http://localhost:8080`, or to
+`NEXT_PUBLIC_API_URL`, and shows the answer next to a map of the rows that have a position.
 
-## Run the tests
+### Kubernetes
+
+A local cluster in Docker, made by [kind](https://kind.sigs.k8s.io): a control plane and two
+worker nodes. Needs Docker, kind and kubectl (on macOS: `brew install kind kubectl`).
 
 ```
-uv run pytest -m "not integration"        # unit tests and the analysis tests: fast, no network
-uv run pytest tests/unit                  # only the unit tests: the database and the paid APIs are faked
-uv run pytest benchmark/analysis/tests    # only the analysis (statistics, categories, summary)
-uv run pytest tests/integration           # real database, Qdrant, LLM and Jev; needs .env
+uv run deploy/cluster.py up                      # build the images, create the cluster, deploy
+uv run deploy/cluster.py up --ollama gemma3:1b   # the same, with this computer's Ollama as the LLM
+uv run deploy/cluster.py ui                      # Headlamp, a web UI for the cluster
+uv run deploy/cluster.py status                  # the copies, and the node each one runs on
+uv run deploy/cluster.py down                    # delete the cluster
 ```
 
-The integration tests cost a little money: they send three golden questions through a
-benchmark run and one golden question through the HTTP endpoint. They use their own Qdrant
-collection (`sql_queries_test`) and remove it afterwards.
+The frontend is then on http://localhost:30030 and the backend on http://localhost:30080: three
+backend and two frontend copies spread over the nodes (`deploy/k8s/app.yaml`), with `.env` stored
+as a Secret. Kubernetes sends requests only to copies that pass their readiness check, restarts
+copies that crash, and takes a copy out of rotation before it stops. To see it, delete a backend
+pod in the UI and keep using the app. Headlamp has no users of its own: `ui` prints a token whose
+account, through its role bindings, decides what you may do. Running `up` again rebuilds the
+images and restarts the copies.
 
 ## How a question is answered
 
-`pipeline.run_query` runs the steps below. Every step is timed as a named stage
-(`with report.stage("jev"): ...`), and every LLM call and database query is recorded under
-the stage it ran in. The benchmark writes all of that into its result files.
+`run_query` in `src/pipeline.py` runs these steps. Each is timed as a named stage, and every LLM
+call and database query is recorded under its stage; the benchmark stores all of it.
 
-1. **Look for a stored template.**
-   - `embed_question`: the embedding service turns the question into a vector.
-   - `qdrant_search`: Qdrant returns stored questions with a cosine similarity of at least
-     `similarity_threshold`, at most `candidate_limit` of them.
-   - `jev`: Jev decides whether one of their templates fits the question, or none. Jev is
-     told to choose none when the requested result or the filters differ. How a template is
-     described to Jev is set by `jev_template_detail`.
-   - **Confidence gate:** Jev returns a confidence with its choice. A selection below
-     `jev_min_confidence` is not reused; new SQL is generated instead.
-2. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
-   template's parameters are filled in from the new question and the SQL runs. Reused
-   templates are not validated again. If the template cannot be filled in, the question
-   falls through to step 3 (path `cache_fallback`).
-3. **Generate new SQL** (path `generated`).
-   - `plan_generation`, `plan_resolve`: the LLM writes a query plan and a corrected version
-     of the question, and the plan is turned into SQL from fixed building blocks.
-   - With `sql_generation = "direct"` the LLM writes the SQL itself instead of a plan
-     (stages `sql_generation`, `sql_resolve`), see [Direct mode](#direct-mode).
-   - `validation`: with `validate = true`, LLM calls check the SQL and the rows it returns,
-     see [Validation](#validation). Otherwise the SQL just runs (`db_query`).
-4. **Store the template** (`store_embed`, `store_insert`). The template that produced the
-   final SQL is stored in Qdrant under the corrected question, with the specific values
-   stripped out. If storing fails the user still gets the answer, and the reason is reported.
-5. **Answer** (`answer`). The text answer is formatted directly from the rows, without an
-   LLM call: `Found 2 matching results: name: X, MMSI: 1; ...`. This keeps the text consistent
-   with the data.
+1. **Find a stored template.** The embedding service turns the question into a vector
+   (`embed_question`); Qdrant returns at most `candidate_limit` stored questions that are at least
+   `similarity_threshold` similar (`qdrant_search`); Jev picks the template that fits, or none
+   (`jev`). A pick below `jev_min_confidence` is not reused.
+2. **Reuse it** (path `cache_reuse`): fill in its parameters from the new question and run it
+   (`template_resolve`, `db_query`). Reused templates are not validated again. If the parameters
+   cannot be filled in, go on to step 3 (path `cache_fallback`).
+3. **Generate new SQL** (path `generated`): the LLM writes a query plan and a corrected question,
+   and the plan is built into SQL from fixed blocks (`plan_generation`, `plan_resolve`), or the
+   LLM writes the SQL itself in [direct mode](#direct-mode). With `validate = true` the SQL is
+   [validated](#validation); otherwise it just runs.
+4. **Store the template** in Qdrant under the corrected question, without its values
+   (`store_embed`, `store_insert`). If storing fails, the question is still answered.
+5. **Answer** (`answer`): a sentence formatted from the rows by `answer.py`, without an LLM, so it
+   cannot contradict the data.
 
 ### Templates and parameters
 
-A template is a query with named parameter slots instead of specific values. Each parameter
-has an `extractor`, which says what kind of value it is and how to find it in a question:
+A template is a query with named parameter slots. A slot's `extractor` says what it holds:
 
 | Extractor | Value |
 |---|---|
 | `mmsi` | A nine-digit MMSI |
 | `callsign` | The value after a "call sign" label, upper-cased |
-| `imo` | Seven digits after an "IMO" label, without the prefix |
-| `number` | A number next to a comparison, such as "longer than 200" or "12,5" |
-| `explicit_date` | One date or moment, see [Dates and times](#dates-and-times) |
-| `date_range_start`, `date_range_end` | The two ends of a period |
-| `vessel_name_from_db` | A vessel name that exists in the database |
-| `ship_type_from_db` | A ship type that exists in the database |
-| `zone_name_from_db` | A place from the `zone` table, see [Zones](#zones) |
+| `imo` | The seven digits after an "IMO" label |
+| `number` | A number next to a comparison ("longer than 200", "12,5") |
+| `explicit_date` | One day, minute or moment |
+| `date_range_start`, `date_range_end` | The ends of a period |
+| `vessel_name_from_db`, `ship_type_from_db` | A vessel name or ship type that exists in the database |
+| `zone_name_from_db` | A place in the `zone` table |
 
-A template may use at most one parameter per extractor. A requested limit ("the 5 fastest")
-is fixed in the template, not a parameter, so templates with different limits are different
-candidates.
+A template has at most one slot per extractor, and a requested limit ("the 5 fastest") is part
+of the template. `src/caching/resolve.py` fills the slots: for a new template it checks the
+values the LLM gave; for a reused one it extracts them from the new question with plain code
+(`parameters.py`), matching names, ship types and zones against the database. The slots it cannot
+fill go to one LLM call (`fill_missing.py`) that must quote the words each value came from. Those
+are checked: the words are in the question, a database value is one of at most 16 candidates, a
+number keeps the template's operator, and a date range does not run backwards. The call has a
+20 s timeout and a 16,000-byte limit; when it fails, a new template is generated.
 
-`resolve.resolve_parameters` fills the slots in, in one of two modes:
+### Data
 
-- **Generated mode** (a template the LLM just wrote). The LLM supplied the values together
-  with the template. They are checked and normalised, and there is no second LLM call.
-- **Cached mode** (a reused template). Stored values are ignored. The values are extracted
-  from the new question with plain code (`parameters.py`). Vessel names, ship types and
-  zones are matched against the names in the database.
-
-**LLM fallback.** If a slot of a reused template is not found or is ambiguous, one LLM call
-(`fill_missing.py`) is made for all such slots together. It gets the question, the template,
-the values already resolved and at most 16 matching database candidates per slot; full
-catalogs are never sent. The reply holds each value with the exact words of the question it
-was taken from. Those are checked: the evidence must be in the question, a database value
-must be one of the candidates, a number must equal its evidence and keep the template's
-operator, and a date range must not end before it starts. The call has a 20-second timeout
-and a 16,000-byte input limit. If it fails, times out or says the template does not fit, a
-fresh template is generated (step 3). Database errors are returned as errors.
-
-### Dates and times
-
-A time is kept at the precision the question gives: a whole day (`2026-09-08`), a whole
-minute (`2026-09-08T20:00`, also written "on 2026-09-08 at 20:00") or an exact timestamp
-with seconds. In SQL a day or a minute becomes a range (`ts_raw >= start AND ts_raw < end`),
-which lets Postgres skip the daily tables it does not need.
-
-- A lookup of one vessel (by name, MMSI, call sign or IMO) at a minute or timestamp returns
-  only the newest report in it (`ORDER BY ts_raw DESC LIMIT 1`), unless the plan sets its own
-  ordering or limit. Counts and whole days are not narrowed.
-- A lookup of one value of one vessel without a moment, such as "how long is WISMAR",
-  returns the vessel's most common value across its reports. Placeholders (`NULL`, an empty
-  string, `Unknown`, `Undefined`, `Unknown value`) rank last. A vessel sends thousands of
-  reports and a few are incomplete or disagree, so the most common value is the stable answer.
-
-### The `vessels` view
-
-`ais_all` holds every position report. `vessels` is a materialized view with one row per
-vessel: its most common known name, ship type and other static details. The lists of vessel
-names and ship types that parameters are matched against come from this view, and are loaded
-once and kept until the server restarts. The database holds vessel reports only (Class A and
-Class B transponders).
-
-### Zones
-
-A question about vessels "near Esbjerg" uses a `zone` filter with the `zone_name_from_db`
-extractor. The name is matched against `zone.name`, `zone.asciiname` and the comma-separated
-`zone.alternatenames`. Zone rows are points, so the SQL uses `ST_DWithin` to match reports
-within 10 km of the zone. Several zones can share a name; a report within 10 km of any of
-them matches. The report position is written exactly like the daily tables' GiST index
-expression, so the database uses that index. An unknown zone name fails resolution.
+- **Times** keep the question's precision: a day, a minute or an exact second. A day or a minute
+  becomes a range (`ts_raw >= start AND ts_raw < end`), so Postgres skips the daily tables it
+  does not need. One vessel at a minute or moment gives its newest report in it, unless the plan
+  orders or limits itself. A value without a moment ("how long is WISMAR") gives the vessel's
+  most common value, with placeholders such as `NULL` and `Unknown` ranked last.
+- **`ais_all`** holds every position report (Class A and B transponders). **`vessels`** is a
+  materialized view with one row per vessel: its most common name, ship type and other static
+  details. Names and ship types are matched against it, loaded once per server start.
+- **Zones** ("near Esbjerg") match `zone.name`, `asciiname` and `alternatenames`. Zone rows are
+  points: a report within 10 km of any zone with the name matches (`ST_DWithin`, written to use
+  the daily tables' GiST index).
 
 ### Direct mode
 
-With `sql_generation = "direct"` the LLM writes the SQL itself, with `{{placeholders}}` for
-the parameters (`direct.py`). Parameter resolution, validation, storing and reuse work the
-same as in plan mode. Because this SQL is not built from fixed blocks, it must pass a
-read-only check before it runs: exactly one `SELECT` statement, only over `ais_all`,
-`vessels` and `zone`, and no unsafe functions such as `pg_*`. The check parses the SQL with
-`sqlglot`. The template cache holds one kind of template, so empty the Qdrant collection
-when switching mode on a server.
+With `sql_generation = "direct"` the LLM writes the SQL with `{{placeholders}}`
+(`src/sql_generation/direct.py`); everything else works as in plan mode. The SQL must first pass a
+read-only check, parsed with `sqlglot`: one `SELECT`, only over `ais_all`, `vessels` and `zone`,
+and no unsafe functions such as `pg_*`. Qdrant holds one kind of template, so empty it when
+switching modes.
 
 ### Validation
 
-`validation.validate` checks newly generated SQL. One attempt:
-
-1. An LLM splits the question into structured parts, to strip noise from it.
-2. An LLM compares the SQL with the question. It may report an error but not rewrite the SQL.
-3. The SQL runs.
-4. An LLM judges whether the returned rows answer the question. It sees at most 20,000
-   characters of rows, so a query that returns a whole table cannot produce a huge paid prompt.
-
-Any failure (a step that errors, a database error, or a "no" in step 4) adds its error to a
-list and goes **back to plan generation**: the LLM writes a new plan (or new direct SQL)
-with the earlier errors in its prompt, including the reasoning from step 4, and the attempt
-starts again. After 3 retries it gives up with all the errors listed. The template that is
-stored afterwards is the one that produced the final SQL.
+`src/validation/validation.py` checks new SQL: an LLM splits the question into structured parts,
+an LLM compares the SQL with the question (it may object, not rewrite), the SQL runs, and an LLM
+judges whether the rows answer the question (seeing at most 20,000 characters of rows). A failure
+goes back to step 3 with the errors, including the judge's reasoning, in the prompt. After 3
+retries it gives up and lists every error.
 
 ## Configuration
 
-`config.toml` in the repository root. There are no command-line arguments: everything that
-can be chosen is in this file or in `.env`. Unknown or misspelled keys are rejected when the
-config loads.
+`config.toml`, with `.env` for the secrets; there are no command-line arguments. Unknown keys are
+rejected when the config loads.
 
-- `[server]`: `address`, used by `uv run server.py`. With `uv run uvicorn server:app` you pass
-  `--host` and `--port` yourself.
-- `[pipeline]`: the pipeline **as the server runs it**. Every key is required.
-
-  | Key | Meaning |
-  |---|---|
-  | `qdrant_collection` | The Qdrant collection that holds the templates (`sql_queries`) |
-  | `similarity_threshold` | Minimum Qdrant similarity for a stored question to become a Jev candidate (0-1) |
-  | `candidate_limit` | Maximum number of templates sent to Jev (1-254) |
-  | `jev_template_detail` | How templates are described to Jev: `"select_only"` (intent and columns) or `"full"` (also filters, parameter slots, ordering and limit) |
-  | `jev_timeout_secs` | Timeout for the Jev call |
-  | `jev_min_confidence` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
-  | `validate` | Run LLM validation on newly generated SQL |
-  | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
-
-- `[benchmark]`: what `uv run -m benchmark.main` runs.
-
-  | Key | Meaning |
-  |---|---|
-  | `ablations` | The ablations to run, in this order. Each name once |
-  | `limit` | Optional: only the first N golden questions, for a quick and cheap test |
-  | `reference` | Optional: the ablation the analysis compares the others against (default: the first one listed) |
-
-- `[ablations.<name>]`: variants of `[pipeline]` for the benchmark only. The server never
-  reads them. Each table is `[pipeline]` with only the keys it lists changed; ablations do
-  not inherit from each other. `repeats` is the one key that is not a pipeline setting: how
-  many times the benchmark runs that ablation (default 1). Names may contain letters,
-  digits, `_` and `-`.
-
-  ```toml
-  [ablations.no_validation]
-  validate = false      # switches the validation stage off
-  repeats = 10          # optional
-  ```
-
-To add a new setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
-
-## Benchmark
-
-The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
-rows) through the pipeline for one or more ablations. It has two steps: `benchmark/main.py`
-runs the pipeline and writes result files, and the scripts in `benchmark/analysis/` read those
-files and do all the statistics and charts.
-
-```
-uv run -m benchmark.main                         # 1. run what [benchmark] in config.toml says
-uv run benchmark/analysis/summarize.py <time>    # 2. compare the ablations: summary.txt
-```
-
-`<time>` is the results directory the benchmark prints when it finishes
-(`benchmark/results/<time>`). The full path works too.
-
-**Warning:** the benchmark deletes and recreates the Qdrant collection named in
-`qdrant_collection` before every run, so that runs cannot reuse each other's templates.
-Don't run it against a Qdrant whose templates you want to keep. It also calls the paid LLM
-and Jev APIs for every question; use `limit` for a cheap first try.
-
-### How a benchmark invocation works
-
-- **Run order:** ablations run round-robin. Round N runs every ablation that has at least N
-  repeats, and the order rotates every round, so no ablation always gets the cold start.
-- **One run:** Qdrant is emptied, then the golden questions run in file order. The run file
-  is saved after every question (written to a temporary file and then renamed), so a crash
-  loses at most one question and never leaves a half-written file.
-- **Scoring:** a question passes when its returned rows exactly equal `expected_data` in the
-  golden set: same columns, values and row order. Errors count as failures. The benchmark
-  records pass/fail in the run file, and the analysis reads it from there.
-
-Time-specific golden questions use minute precision (`HH:MM`). Their expected rows come from
-the newest report for the requested vessel in that minute.
-
-### Results
-
-Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`:
-
-| File | Contents |
+| Section | Holds |
 |---|---|
-| `manifest.json` | What was run: ablations with their resolved settings, repeats, reference, run order, question limit, git commit and dirty flag, golden-set SHA-256, LLM provider, URL and model, Jev model. No secrets |
-| `<ablation>/run-NN/run-NN.json` | One run: the same provenance, Qdrant point counts before and after, plain counts, and per question the outcome, SQL, answer, returned rows, time per stage, LLM calls and tokens, database queries and cache decisions |
+| `[server]` | `address`, used by `uv run server.py` |
+| `[pipeline]` | The pipeline as the server runs it; every key is required (below) |
+| `[benchmark]` | `ablations` to run, in order; optional `limit` (only the first N questions) and `reference` (default: the first ablation) |
+| `[ablations.<name>]` | A benchmark variant: `[pipeline]` with only the listed keys changed (never another ablation), plus `repeats` (default 1) |
 
-Rows are stored as returned up to 1,000 rows. Above that, only the distinct rows with their
-counts and a SHA-256 of the full result are kept, and scoring compares through the hash.
+| `[pipeline]` key | Meaning |
+|---|---|
+| `qdrant_collection` | The Qdrant collection with the templates |
+| `similarity_threshold` | Minimum similarity (0-1) for a stored question to reach Jev |
+| `candidate_limit` | Maximum number of templates sent to Jev (1-254) |
+| `jev_template_detail` | `"select_only"` (intent and columns) or `"full"` (also filters, slots, ordering and limit) |
+| `jev_timeout_secs` | Timeout of the Jev call |
+| `jev_min_confidence` | Jev picks below this (0-1) are not reused; 0 reuses them all |
+| `validate` | Validate new SQL with the LLM |
+| `sql_generation` | `"plan"` or `"direct"` |
 
-### Analysis
+To add a setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
 
-The scripts only read the results, so you can run them as often as you like, also on old
-results. They take the results directory as a command-line argument.
+## Testing and evaluation
+
+### Tests
 
 ```
-uv run benchmark/analysis/summarize.py <time>                      # compare the ablations
+uv run pytest -m "not integration"    # unit and analysis tests: fast, no network
+uv run pytest tests/integration       # the real database, Qdrant, LLM and Jev: needs .env, costs a little
+```
+
+The integration tests send three golden questions through a benchmark run and one through the
+HTTP endpoint, in their own Qdrant collection, which they remove. With a `.env` present, a bare
+`uv run pytest` runs them too.
+
+### Load test
+
+```
+uv run locust -f tests/load_testing/locust.py --host http://localhost:8080    # UI on http://localhost:8089
+```
+
+Simulated users ask the questions in `tests/load_testing/questions.json` of a running server,
+through the whole pipeline, so it calls the real LLM, Jev and services.
+
+### QoS experiment
+
+```
+uv run deploy/qos/experiment.py               # the LLM is gemma3:1b on this computer's Ollama
+uv run deploy/qos/experiment.py --llm fake    # a fake LLM: about 1.4 s per call, and no limit
+```
+
+Runs in the Kubernetes cluster. Locust puts load on a backend whose pipeline is simulated
+(`deploy/qos/sim_server.py`): the real server and `llm.py`, but each question makes two LLM calls
+and skips the other services, so it costs nothing. Six 60 s scenarios: one and three copies under
+light and heavy load, and a copy killed halfway, as in a crash, with one and with three copies.
+The table, two charts and the request logs go to `deploy/qos/results/<time>/report.md`.
+
+### Benchmark
+
+```
+uv run -m benchmark.main                          # run what [benchmark] in config.toml says
+uv run benchmark/analysis/summarize.py <time>     # compare the ablations
+```
+
+It runs the golden set (`benchmark/golden_sample.json`, 110 questions with their expected rows)
+through each ablation. **It empties the Qdrant collection before every run and calls the paid
+APIs for every question**, so don't point it at templates you want to keep, and try `limit` first.
+
+- **Order:** ablations run round-robin, rotating every round, so none always gets the cold start.
+- **A run:** Qdrant is emptied, then the questions run in file order. The run file is saved after
+  every question, atomically, so a crash loses at most one question.
+- **Scoring:** a question passes when its rows equal `expected_data` exactly (columns, values and
+  order); errors fail. Time questions use minute precision and the newest report in that minute.
+
+Results go to `benchmark/results/<time>/`: `manifest.json` (what ran: the settings, repeats,
+order, git commit, golden-set hash, LLM and Jev models; no secrets) and
+`<ablation>/run-NN/run-NN.json` (per question: outcome, SQL, answer, rows, stage times, LLM calls
+and tokens, database queries and cache decisions). Results above 1,000 rows keep the distinct
+rows with their counts and a SHA-256 of the whole result.
+
+The analysis scripts only read results, so they also work on old ones:
+
+```
 uv run benchmark/analysis/summarize.py <time> --reference no_validation
-uv run benchmark/analysis/mean_runs.py <time>                      # mean/std over each ablation's runs
-uv run benchmark/analysis/plot_run.py <time>/<ablation>/run-01     # charts for one run
+uv run benchmark/analysis/mean_runs.py <time>                     # mean and spread per ablation: runs_mean.txt
+uv run benchmark/analysis/plot_run.py <time>/<ablation>/run-01    # where one run's time went: stats.txt and charts
 ```
 
-**`summarize.py`** writes `summary.txt` and `summary.json`. Per ablation it shows:
-
-| Column | Meaning |
-|---|---|
-| `accuracy` | Mean share of passed questions over the runs |
-| `95% CI` | Student's t interval over the per-run accuracies (needs at least 2 runs) |
-| `vs <reference>` | Accuracy difference from the reference in percentage points |
-| `95% CI` and `p` (after `vs <reference>`) | Interval and two-sided p-value from a paired bootstrap over questions on each question's pass rate (10,000 resamples, fixed seed, so it is repeatable) |
-| `errors` | Share of questions where the pipeline returned an error |
-| `reuse` | Share of questions answered from a stored template |
-| `mean ms`, `median ms` | Latency per question |
-| `LLM calls/q`, `Jev calls/q` | Calls per question |
-
-Below that, it shows accuracy per question category: static or time-dependent, how the
-vessel is identified (MMSI, IMO, call sign, name, zone), and what data is asked for. The
-categories are worked out from the question text and expected columns, so the golden set
-needs no labels. Warnings at the end flag incomplete runs, missing runs and runs made with a
-different golden set.
-
-**`mean_runs.py`** gives, for every ablation, the mean, standard deviation, minimum and
-maximum over its runs, and writes `runs_mean.txt` and `runs_mean.json`.
-
-**`plot_run.py`** writes `stats.txt` and charts of where the time went in one run, next to
-its run file.
+`summarize.py` writes `summary.txt` and `summary.json`. Per ablation: the accuracy with a 95% t
+interval over the runs (needs 2 or more), the difference from the reference with a paired
+bootstrap interval and p-value (10,000 resamples, fixed seed), the error and reuse rates, the mean
+and median latency, and LLM and Jev calls per question. Then the accuracy per question category
+(static or time-dependent, how the vessel is identified, what is asked), worked out from the
+questions themselves, and warnings about incomplete or mismatched runs.
 
 ## Dependencies
 
-Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
-both. `uv add <package>` and `uv remove <package>` change both files, and `uv lock --upgrade`
-moves the pins to the newest versions. pytest, locust and watchfiles are in the `dev` group
-and matplotlib, numpy and scipy in the `analysis` group. `uv sync` installs both groups;
-`uv sync --no-default-groups` installs only what the server needs. The frontend's packages are
-in `frontend/package.json` and `frontend/package-lock.json`, managed with npm.
+`pyproject.toml` declares them and `uv.lock` pins them; commit both. `uv add <package>` and
+`uv remove <package>` update both, and `uv lock --upgrade` moves the pins. `uv sync` also
+installs the `dev` and `analysis` groups; `uv sync --no-default-groups` installs only what the
+server needs. The frontend's packages are managed with npm (`frontend/package.json`).
 
 | Package | Why |
 |---|---|
-| `fastapi` | The HTTP server and its request/response models. Brings Pydantic, also used for the plan and the config |
-| `uvicorn` | Runs the FastAPI app |
-| `httpx` | HTTP calls to the LLM, Jev and the embedding service; FastAPI's TestClient needs it too |
-| `psycopg[binary,pool]` | PostgreSQL driver with a small connection pool |
+| `fastapi`, `uvicorn` | The HTTP server. FastAPI brings Pydantic, also used for the plan and the config |
+| `httpx` | Calls to the LLM, Jev and the embedding service |
+| `psycopg[binary,pool]` | PostgreSQL, with a small connection pool |
 | `qdrant-client` | Stores and searches the templates |
-| `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong |
+| `sqlglot` | Parses direct-mode SQL for the read-only check |
 | `python-dotenv` | Reads `.env` |
-| `pytest` | Tests |
-| `locust` | Load tests against a running server, in `tests/load_testing/` |
-| `watchfiles` | Lets `uv run dev.py` restart the backend when a Python file changes, without scanning `frontend/` and `.venv/` |
-| `matplotlib` | `benchmark/analysis/plot_run.py` charts |
-| `numpy`, `scipy` | `benchmark/analysis/stats.py`: t interval and bootstrap |
+| `pytest`, `locust`, `watchfiles` (dev) | Tests, the load test, and backend reloads in `dev.py` |
+| `matplotlib`, `numpy`, `scipy` (analysis) | The benchmark's statistics and charts |

@@ -43,7 +43,11 @@ def env(name: str) -> str:
 
 
 def llm_settings() -> tuple[str, str, str]:
-    """The API URL, model and API key to use, from LLM_PROVIDER, LLM_MODEL and LLM_API_KEY."""
+    """The API URL, model and API key to use, from LLM_PROVIDER, LLM_MODEL and LLM_API_KEY.
+
+    LLM_API_URL sends the calls to another address with the same API, for example an Ollama on
+    another machine, or on the host when the backend runs in a container.
+    """
     name = (env("LLM_PROVIDER") or DEFAULT_PROVIDER).lower()
     if name not in PROVIDERS:
         raise ValueError(f"Unknown LLM_PROVIDER '{name}', expected one of: {', '.join(PROVIDERS)}")
@@ -52,7 +56,7 @@ def llm_settings() -> tuple[str, str, str]:
     api_key = env("LLM_API_KEY")
     if provider.needs_api_key and not api_key:
         raise ValueError(f"LLM_API_KEY must be set when LLM_PROVIDER is {name}")
-    return provider.api_url, env("LLM_MODEL") or provider.default_model, api_key
+    return env("LLM_API_URL") or provider.api_url, env("LLM_MODEL") or provider.default_model, api_key
 
 
 def prompt_llm(prompt: str, instruction: str | None = None, *, purpose: str = "", timeout: float = 120) -> str:
