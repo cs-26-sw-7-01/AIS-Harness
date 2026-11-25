@@ -2,17 +2,23 @@
 
     uv run deploy/cluster.py up                      build the images, create the cluster, deploy
     uv run deploy/cluster.py up --ollama gemma3:1b   the same, with this computer's Ollama as the LLM
+    uv run deploy/cluster.py up --local              the same, with the database and Qdrant in the cluster
+    uv run deploy/cluster.py ingest                  load AIS data into the cluster's database
     uv run deploy/cluster.py ui                      open Headlamp, a web UI for the cluster
     uv run deploy/cluster.py status                  the copies, and the node each one runs on
-    uv run deploy/cluster.py down                    delete the cluster
+    uv run deploy/cluster.py down                    delete the cluster, and the data in it
 
 The frontend is then on http://localhost:30030 and the backend on http://localhost:30080. The
-backend's settings come from .env, stored in the cluster as the Secret "backend-env". Running `up`
-again rebuilds the images and restarts the copies with them. Needs Docker, kind and kubectl.
+backend's settings come from .env, stored in the cluster as the Secret "backend-env". With --local,
+the database, Qdrant and the embedding service run in the cluster (deploy/k8s/local.yaml) in place
+of those in .env, and `ingest` fills the database (deploy/local/ingest.py). Running `up` again
+rebuilds the images and restarts the copies with them. Needs Docker, kind and kubectl.
 """
 
 import argparse
+import base64
 import json
+import secrets
 import shutil
 import socket
 import subprocess
@@ -31,6 +37,8 @@ BACKEND_IMAGE = "sw7-backend:dev"
 FRONTEND_IMAGE = "sw7-frontend:dev"
 # A pod reaches this computer, and so its Ollama, at host.docker.internal.
 HOST_OLLAMA_URL = "http://host.docker.internal:11434/v1/chat/completions"
+# What the local embedding service runs on Ollama (deploy/local/embedder.py).
+EMBED_MODEL = "hf.co/CompendiumLabs/bge-small-en-v1.5-gguf:F16"
 UI_PORT = 4466
 
 
@@ -39,14 +47,21 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     up_command = commands.add_parser("up", help="build the images, create the cluster if needed, deploy the app")
     up_command.add_argument("--ollama", metavar="MODEL", help="use this model on this computer's Ollama as the LLM")
+    up_command.add_argument("--local", action="store_true",
+                            help="run the database, Qdrant and the embedding service in the cluster too")
+    ingest_command = commands.add_parser("ingest", help="load AIS data into the cluster's database (after up --local)")
+    ingest_command.add_argument("days", nargs="*", help="days such as 2026-09-14 (default: 2026-09-08 to 2026-09-14)")
+    ingest_command.add_argument("--hours", type=int, help="the first N hours of each day (default: 1; 24 is all)")
     commands.add_parser("ui", help="open Headlamp, a web UI for the cluster, until Ctrl+C")
     commands.add_parser("status", help="the copies, and the node each one runs on")
-    commands.add_parser("down", help="delete the cluster")
+    commands.add_parser("down", help="delete the cluster, and the data in it")
     args = parser.parse_args()
 
     check_docker()
     if args.command == "up":
-        up(args.ollama)
+        up(args.ollama, args.local)
+    elif args.command == "ingest":
+        ingest(args.days, args.hours)
     elif args.command == "ui":
         ui()
     elif args.command == "status":
@@ -55,17 +70,24 @@ def main() -> None:
         run("kind", "delete", "cluster", "--name", CLUSTER)
 
 
-def up(ollama_model: str | None) -> None:
+def up(ollama_model: str | None, local: bool) -> None:
     if not (ROOT / ".env").exists():
         sys.exit("There is no .env yet: copy .env.example to .env and fill it in (see the README).")
     if ollama_model:
         check_ollama_model(ollama_model)
+    if local:
+        check_ollama_model(EMBED_MODEL)
     build_images()
     existed = cluster_exists()
     if not existed:
         run("kind", "create", "cluster", "--config", str(ROOT / "deploy" / "kind.yaml"))
     run("kind", "load", "docker-image", BACKEND_IMAGE, FRONTEND_IMAGE, "--name", CLUSTER)
-    store_env_as_secret(ollama_model)
+    settings = {}
+    if ollama_model:
+        settings.update(LLM_PROVIDER="ollama", LLM_MODEL=ollama_model, LLM_API_URL=HOST_OLLAMA_URL)
+    if local:
+        settings.update(start_local_services(restart=existed))
+    store_env_as_secret(settings)
     kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "app.yaml"))
     kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "headlamp.yaml"))
     if existed:
@@ -75,6 +97,95 @@ def up(ollama_model: str | None) -> None:
         kubectl("rollout", "status", f"deployment/{deployment}", "--timeout=300s")
     kubectl("get", "pods", "-o", "wide")
     print("\nFrontend: http://localhost:30030\nBackend:  http://localhost:30080/docs")
+    if local and not local_database_has_data():
+        print("\nThe database is still empty: `uv run deploy/cluster.py ingest` loads AIS data into it.")
+
+
+def start_local_services(restart: bool) -> dict[str, str]:
+    """Starts the database, Qdrant and the embedding service in the cluster, and returns the
+    settings that point the backend at them."""
+    passwords = local_passwords()
+    kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "local.yaml"))
+    if restart:
+        kubectl("rollout", "restart", "deployment/embedder")  # it runs the backend image, which was rebuilt
+    for workload in ("statefulset/postgres", "statefulset/qdrant", "deployment/embedder"):
+        # The first time, the nodes download the database's and Qdrant's images.
+        kubectl("rollout", "status", workload, "--timeout=600s")
+    return {
+        "DB_HOST": "postgres", "DB_PORT": "5432", "DB_NAME": "ais", "DB_USER": "app",
+        "DB_PASSWORD": passwords["APP_PASSWORD"],
+        "QDRANT_URL": "http://qdrant:6333", "QDRANT_API_KEY": passwords["QDRANT_API_KEY"],
+        "EMBED_URL": "http://embedder:8000/embed",
+    }
+
+
+def local_passwords() -> dict[str, str]:
+    """The passwords of the local database and Qdrant, kept in the Secret local-secrets. They are
+    made only once, because the database keeps the passwords it was created with."""
+    stored = kubectl("get", "secret", "local-secrets", "--ignore-not-found", "-o", "json", capture=True)
+    if stored.strip():
+        return {key: base64.b64decode(value).decode() for key, value in json.loads(stored)["data"].items()}
+    passwords = {key: secrets.token_urlsafe(24) for key in ("POSTGRES_PASSWORD", "APP_PASSWORD", "QDRANT_API_KEY")}
+    store_secret("local-secrets", passwords)
+    return passwords
+
+
+def local_database_has_data() -> bool:
+    found = kubectl("exec", "postgres-0", "--", "psql", "-U", "ais", "-d", "ais", "-tAc",
+                    "SELECT to_regclass('public.vessels') IS NOT NULL", capture=True)
+    return found.strip() == "t"
+
+
+def ingest(days: list[str], hours: int | None) -> None:
+    """Runs deploy/local/ingest.py in the cluster as the Job "ingest", and shows its output."""
+    if not cluster_exists() or not kubectl("get", "statefulset/postgres", "--ignore-not-found", capture=True):
+        sys.exit("There is no local database yet: run `uv run deploy/cluster.py up --local` first.")
+    command = ["python", "-m", "deploy.local.ingest", *days] + (["--hours", str(hours)] if hours is not None else [])
+    job = {
+        "apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "ingest"},
+        "spec": {"backoffLimit": 0, "template": {"spec": {"restartPolicy": "Never", "containers": [{
+            "name": "ingest", "image": BACKEND_IMAGE, "imagePullPolicy": "Never", "command": command,
+            # As the database's owner, since it creates the tables.
+            "env": [{"name": "DB_HOST", "value": "postgres"}, {"name": "DB_PORT", "value": "5432"},
+                    {"name": "DB_NAME", "value": "ais"}, {"name": "DB_USER", "value": "ais"},
+                    {"name": "DB_PASSWORD",
+                     "valueFrom": {"secretKeyRef": {"name": "local-secrets", "key": "POSTGRES_PASSWORD"}}}],
+        }]}}},
+    }
+    # Foreground: the last run's pod is gone before the new one starts, so only the new one is followed.
+    kubectl("delete", "job", "ingest", "--ignore-not-found", "--cascade=foreground", capture=True)
+    kubectl("apply", "-f", "-", input=json.dumps(job), capture=True)
+    wait_until_started("job-name=ingest")
+    try:
+        kubectl("logs", "--follow", "job/ingest")
+    except KeyboardInterrupt:
+        sys.exit(f"\nThe ingestion goes on in the cluster: `kubectl --context {CONTEXT} logs -f job/ingest` follows it.")
+    succeeded = job_succeeded("ingest")
+    # The backend reads the vessel and zone names once, so its copies restart to read the new ones.
+    # Also after a failure, since the days before it were loaded.
+    kubectl("rollout", "restart", "deployment/backend")
+    kubectl("rollout", "status", "deployment/backend", "--timeout=300s")
+    if not succeeded:
+        sys.exit("The ingestion failed; its output is above.")
+
+
+def wait_until_started(selector: str) -> None:
+    """Waits until the pod has left Pending, so that its output can be followed."""
+    deadline = time.time() + 120
+    phases = ("", "Pending")
+    while kubectl("get", "pods", "-l", selector, "-o", "jsonpath={.items[*].status.phase}", capture=True) in phases:
+        if time.time() > deadline:
+            sys.exit(f"The pod did not start: `kubectl --context {CONTEXT} describe pods -l {selector}` says why.")
+        time.sleep(1)
+
+
+def job_succeeded(name: str) -> bool:
+    """Waits for the Job's result, which follows soon after its pod ends."""
+    while True:
+        status = json.loads(kubectl("get", "job", name, "-o", "json", capture=True)).get("status", {})
+        if status.get("succeeded") or status.get("failed"):
+            return bool(status.get("succeeded"))
+        time.sleep(1)
 
 
 def ui() -> None:
@@ -131,14 +242,21 @@ def build_images() -> None:
         str(ROOT / "frontend"))
 
 
-def store_env_as_secret(ollama_model: str | None) -> None:
-    """Stores .env, read the way the app reads it, as the Secret backend-env. The values are passed
-    on stdin, so they never appear on a command line."""
+def store_env_as_secret(settings: dict[str, str]) -> None:
+    """Stores .env, read the way the app reads it, as the Secret backend-env, with `settings` in
+    place of its own."""
     values = {key: value for key, value in dotenv_values(ROOT / ".env").items() if value}
-    if ollama_model:
-        values.update(LLM_PROVIDER="ollama", LLM_MODEL=ollama_model, LLM_API_URL=HOST_OLLAMA_URL)
-    secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "backend-env"}, "stringData": values}
-    kubectl("apply", "-f", "-", input=json.dumps(secret))
+    values.update(settings)
+    store_secret("backend-env", values)
+
+
+def store_secret(name: str, values: dict[str, str]) -> None:
+    """Creates the Secret, or replaces all of it. An apply would keep keys that are no longer given,
+    such as LLM_API_URL after `up --ollama`. The values are passed on stdin, so they never appear
+    on a command line."""
+    secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name}, "stringData": values}
+    exists = kubectl("get", "secret", name, "--ignore-not-found", "-o", "name", capture=True).strip()
+    kubectl("replace" if exists else "create", "-f", "-", input=json.dumps(secret))
 
 
 def check_ollama_model(model: str) -> None:

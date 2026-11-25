@@ -39,6 +39,8 @@ flowchart LR
 Run every command from the repository root through `uv run`: it uses `.venv/` without activating
 it, and keeps it in line with `uv.lock`. Or activate `.venv/` and leave `uv run` out.
 
+Without the team's database and servers, run it all in Kubernetes with [local data](#local-data).
+
 ## Project layout
 
 | Path | What |
@@ -55,7 +57,7 @@ it, and keeps it in line with `uv.lock`. Or activate `.venv/` and leave `uv run`
 | `benchmark/` | The benchmark (`main.py`), golden set, scoring, the run report (`report.py`) and `analysis/` |
 | `tests/` | Unit and integration tests, and the Locust load test |
 | `Dockerfile`, `frontend/Dockerfile` | The container images |
-| `deploy/` | The Kubernetes setup and the QoS experiment |
+| `deploy/` | The Kubernetes setup (`cluster.py`, `k8s/`), local data and AIS ingestion (`local/`), and the QoS experiment (`qos/`) |
 | `dev.py` | Starts the backend and the frontend together |
 | `docs/` | How to add a pipeline setting |
 
@@ -77,7 +79,8 @@ comments on choosing an LLM and a model. Empty values count as not set.
 | `EMBED_URL` | The embedding service, which turns a question into a vector |
 
 The database must already exist with its data; this code only reads it, over read-only
-connections.
+connections. To run the database, Qdrant and the embedding service yourself, see
+[Local data](#local-data).
 
 ### LLM
 
@@ -139,9 +142,11 @@ worker nodes. Needs Docker, kind and kubectl (on macOS: `brew install kind kubec
 ```
 uv run deploy/cluster.py up                      # build the images, create the cluster, deploy
 uv run deploy/cluster.py up --ollama gemma3:1b   # the same, with this computer's Ollama as the LLM
+uv run deploy/cluster.py up --local              # the same, with the database and Qdrant in the cluster
+uv run deploy/cluster.py ingest                  # load AIS data into that database
 uv run deploy/cluster.py ui                      # Headlamp, a web UI for the cluster
 uv run deploy/cluster.py status                  # the copies, and the node each one runs on
-uv run deploy/cluster.py down                    # delete the cluster
+uv run deploy/cluster.py down                    # delete the cluster, and the data in it
 ```
 
 The frontend is then on http://localhost:30030 and the backend on http://localhost:30080: three
@@ -151,6 +156,39 @@ copies that crash, and takes a copy out of rotation before it stops. To see it, 
 pod in the UI and keep using the app. Headlamp has no users of its own: `ui` prints a token whose
 account, through its role bindings, decides what you may do. Running `up` again rebuilds the
 images and restarts the copies.
+
+### Local data
+
+`up --local` runs the database, Qdrant and the embedding service in the cluster instead of on the
+team's servers (`deploy/k8s/local.yaml`), and `ingest` fills the database with AIS data:
+
+```
+ollama pull hf.co/CompendiumLabs/bge-small-en-v1.5-gguf:F16   # the embedding model
+uv run deploy/cluster.py up --local                    # add --ollama gemma3:1b for a local LLM as well
+uv run deploy/cluster.py ingest                        # 2026-09-08 to 2026-09-14, 00:00-01:00 of each day
+uv run deploy/cluster.py ingest 2026-09-10 --hours 6   # more of one day; 24 is all of it
+```
+
+| | With `--local` |
+|---|---|
+| PostgreSQL + PostGIS, Qdrant | In the cluster, on volumes. The backend connects as a user that can only read |
+| Embedding service | In the cluster (`deploy/local/embedder.py`), running the team service's model, `BAAI/bge-small-en-v1.5`, on this computer's Ollama: the same vectors, so the same templates are reused |
+| LLM | As in `.env`, or Ollama with `--ollama` |
+| Jev | Still TypeSafe's API (`TYPESAFE_API_KEY`) |
+
+`ingest` runs `deploy/local/ingest.py` in the cluster as a Job and shows its output:
+
+1. **Download:** each day's zip from the [Danish Maritime Authority](http://aisdata.ais.dk) is
+   unzipped while it streams, and only the hours asked for are read.
+2. **Load:** the vessel reports (Class A and B) go into the day's table, `aisdk-<day>`, with the
+   production tables' indexes and day bound. A day loaded again is replaced.
+3. **Views:** `ais_all` and `vessels` are rebuilt over every loaded day, and `zone` is loaded from
+   [GeoNames](https://www.geonames.org): every place in Denmark, as in production.
+4. **Restart:** the backend copies restart, since they read the vessel and zone names once.
+
+An hour of a day is about 700,000 reports and 250 MB, and loads in about 8 s; the default week
+takes about 2 minutes and 1.7 GB of disk. The data survives `up` and goes with `down`. To look at
+it: `kubectl --context kind-sw7 exec -it postgres-0 -- psql -U ais`.
 
 ## How a question is answered
 
