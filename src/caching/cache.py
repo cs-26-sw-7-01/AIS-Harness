@@ -105,6 +105,8 @@ def select_cached_template(
     # An uncertain selection is not reused: a wrong template gives a wrong answer without
     # any error, while generating new SQL only costs time.
     if selection.choice is None or below_min_confidence:
+        reason = "no template selected" if selection.choice is None else "confidence below threshold"
+        logger.info("Not reusing cached template: reason=%s choice=%s confidence=%.2f threshold=%.2f", reason, selection.choice, selection.confidence, config.jev_min_confidence)
         return None
     return templates[selection.choice]
 

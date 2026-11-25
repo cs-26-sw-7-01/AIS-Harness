@@ -88,26 +88,29 @@ def validate(
     errors: list[str] = []
     retries = 0
     while True:
+        attempt = retries + 1
+        logger.info("Validation attempt %d", attempt)
         try:
             rows = validate_attempt(sql, question, errors)
+            logger.info("Validation succeeded on attempt %d (retries=%d)", attempt, retries)
             return ValidationResult(sql, rows, retries, template, corrected_question)
         except Exception as error:
             # Every failure counts: an LLM error, a bad reply, a database error or a verdict.
+            logger.warning("Validation attempt %d failed: %s", attempt, error)
             errors.append(str(error))
             retries += 1
 
         # Go back to generation. A failed regeneration also counts as a retry.
         while True:
             if retries > MAX_RETRIES:
-                logger.error("Validation failed after max retries")
-                
+                logger.error("Validation failed after %d retries", retries)
                 raise ValidationError("validation failed after max retries: " + "; ".join(errors))
             try:
                 sql, template, corrected_question = regenerate(list(errors))
                 logger.info("New sql generated from validate: %s | template: %s", sql, template)
                 break
             except Exception as error:
-                logger.error("Failed generating new sql from validate: %s", error)
+                logger.error("Validation retry %d failed generating new SQL: %s", retries, error)
                 errors.append(f"plan regeneration failed: {error}")
                 retries += 1
 
@@ -132,7 +135,7 @@ def validate_attempt(sql: str, question: str, errors: list[str]) -> list[dict]:
 
 def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
     instruction = DECOMPOSE_INSTRUCTION
-    logger.info("Decomposing user question in validation")
+    logger.info("Decomposing user question")
     if errors:
         # Feed errors from previous attempts back in, so a retry can take them into account.
         instruction += (
@@ -149,6 +152,7 @@ def check_sql(question: str, decomposed: str, sql: str) -> str | None:
     The validator may only judge the SQL. If it returns different SQL anyway, that counts as
     an error: the SQL must come from the template, or the stored template would not match it.
     """
+    logger.info("Checking SQL")
     instruction = CHECK_SQL_INSTRUCTION.format(
         user_input=question, structured_user_input=decomposed, sql_query=sql, table_metadata=TABLE_METADATA
     )
