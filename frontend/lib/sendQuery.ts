@@ -1,15 +1,20 @@
 export async function sendQuery(prompt: string) {
-  console.info("[query] sent", { prompt });
+  const requestId = crypto.randomUUID();
+  console.info("[query] sent", { requestId, prompt });
 
   const response = await fetch("http://localhost:8080/query", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Request-ID": requestId,
+    },
     body: JSON.stringify({ prompt }),
   });
 
   if (!response.ok) {
     const errorBody = await response.text();
     console.error("[query] backend request failed", {
+      requestId,
       prompt,
       status: response.status,
       statusText: response.statusText,
@@ -19,7 +24,7 @@ export async function sendQuery(prompt: string) {
   }
   const result = await response.json();
   console.info("[query]", {
-    requestId: result.request_id,
+    requestId,
     prompt,
     answer: result.answer,
     resultRows: Array.isArray(result.vessels) ? result.vessels.length : undefined,
