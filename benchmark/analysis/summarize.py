@@ -16,8 +16,8 @@ import json
 from datetime import datetime
 
 import results
-import benchmark.analysis.stats as stats
-from benchmark.analysis.categories import BREAKDOWNS
+import stats
+from categories import BREAKDOWNS
 
 
 # ---- Scoring each question once ----

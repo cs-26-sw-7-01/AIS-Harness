@@ -1,0 +1,32 @@
+[project]
+name = "question-to-sql"
+version = "0.1.0"
+description = "Answers natural-language questions about vessels (AIS data) with SQL, reusing stored query templates."
+readme = "README.md"
+# tomllib (config.py) needs 3.11. .python-version picks the version uv installs.
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.165.0",             # the HTTP server and its request/response models (brings Pydantic)
+    "httpx>=0.28.1",                # HTTP calls to the LLM, Jev and the embedding service; FastAPI's TestClient needs it too
+    "psycopg[binary,pool]>=3.3.9",  # PostgreSQL driver with a small connection pool
+    "python-dotenv>=1.2.4",         # reads secrets from .env
+    "qdrant-client>=1.20.0",        # stores and searches the query templates
+    "sqlglot>=30.35.0",             # parses direct-mode SQL for the read-only check
+    "uvicorn>=0.54.0",              # runs the FastAPI app
+]
+
+[dependency-groups]
+# Only benchmark/analysis/ and its tests use these; the server does not.
+analysis = [
+    "matplotlib>=3.11.2",  # charts
+    "numpy>=2.4.6",        # statistics
+    "scipy>=1.17.1",       # statistics
+]
+dev = [
+    "locust>=2.47.0",  # load tests in tests/load_testing/
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+# `uv sync` and `uv run` install both groups. `uv sync --no-default-groups` installs only what the server needs.
+default-groups = ["dev", "analysis"]

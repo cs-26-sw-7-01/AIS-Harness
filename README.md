@@ -16,26 +16,30 @@ file is one topic and can be read from top to bottom. See
 
 ## Install
 
-```
-python3 -m venv venv
-```
-
-Activate the virtual environment using the command for your shell:
+The project uses [uv](https://docs.astral.sh/uv/), which installs the right Python version and
+the exact package versions in `uv.lock` for you. Install uv once, using the command for your
+system ([other ways](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```sh
-source venv/bin/activate
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ```powershell
-.\venv\Scripts\Activate.ps1
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Then install the dependencies:
+Then, in the repository root:
 
 ```
-pip install -r requirements.txt
+uv sync                     # installs Python (the version in .python-version) and the dependencies into .venv/
 cp .env.example .env        # then fill it in
 ```
+
+Run the commands in this README from the repository root, through `uv run`. It uses `.venv/`
+without activating it, and first brings it up to date with `uv.lock`, so nothing needs
+reinstalling after a pull that changed the dependencies. To type `python` or `pytest` directly
+instead, activate `.venv/` like any virtual environment (`source .venv/bin/activate`, or
+`.venv\Scripts\Activate.ps1` on Windows).
 
 `.env` holds the secrets and per-machine settings, and is never committed:
 
@@ -80,7 +84,7 @@ is optional and defaults to `jev-latest`.
 ## Run the server
 
 ```
-uvicorn server:app --port 8080
+uv run uvicorn server:app --port 8080
 ```
 
 At startup the server creates the Qdrant collection if it does not exist.
@@ -97,10 +101,10 @@ description at `/docs`.
 ## Run the tests
 
 ```
-pytest -m "not integration"   # unit tests and the analysis tests: fast, no network
-pytest tests/unit             # only the unit tests: the database and the paid APIs are faked
-pytest analysis/tests         # only the analysis (statistics, categories, summary)
-pytest tests/integration      # real database, Qdrant, LLM and Jev; needs .env
+uv run pytest -m "not integration"        # unit tests and the analysis tests: fast, no network
+uv run pytest tests/unit                  # only the unit tests: the database and the paid APIs are faked
+uv run pytest benchmark/analysis/tests    # only the analysis (statistics, categories, summary)
+uv run pytest tests/integration           # real database, Qdrant, LLM and Jev; needs .env
 ```
 
 The integration tests cost a little money: they send three golden questions through a
@@ -242,7 +246,7 @@ stored afterwards is the one that produced the final SQL.
 can be chosen is in this file or in `.env`. Unknown or misspelled keys are rejected when the
 config loads.
 
-- `[server]`: `address`, used by `python server.py`. With `uvicorn server:app` you pass
+- `[server]`: `address`, used by `uv run server.py`. With `uv run uvicorn server:app` you pass
   `--host` and `--port` yourself.
 - `[pipeline]`: the pipeline **as the server runs it**. Every key is required.
 
@@ -257,7 +261,7 @@ config loads.
   | `validate` | Run LLM validation on newly generated SQL |
   | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
 
-- `[benchmark]`: what `python benchmark.py` runs. It replaces the Rust benchmark's
+- `[benchmark]`: what `uv run -m benchmark.main` runs.
   command-line options.
 
   | Key | Meaning |
@@ -283,17 +287,17 @@ To add a new setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
 ## Benchmark
 
 The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
-rows) through the pipeline for one or more ablations. It has two steps: `benchmark.py` runs
-the pipeline and writes result files, and the scripts in `analysis/` read those files and do
-all the statistics and charts.
+rows) through the pipeline for one or more ablations. It has two steps: `benchmark/main.py`
+runs the pipeline and writes result files, and the scripts in `benchmark/analysis/` read those
+files and do all the statistics and charts.
 
 ```
-python benchmark.py                        # 1. run what [benchmark] in config.toml says
-python analysis/summarize.py <time>        # 2. compare the ablations: summary.txt
+uv run -m benchmark.main                         # 1. run what [benchmark] in config.toml says
+uv run benchmark/analysis/summarize.py <time>    # 2. compare the ablations: summary.txt
 ```
 
 `<time>` is the results directory the benchmark prints when it finishes
-(`results/<time>`). The full path works too.
+(`benchmark/results/<time>`). The full path works too.
 
 **Warning:** the benchmark deletes and recreates the Qdrant collection named in
 `qdrant_collection` before every run, so that runs cannot reuse each other's templates.
@@ -316,8 +320,8 @@ the newest report for the requested vessel in that minute.
 
 ### Results
 
-Everything goes to `results/<YYYY-MM-DD_HH-MM-SS>/`, in the same format the Rust benchmark
-wrote:
+Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`, in the same format the Rust
+benchmark wrote:
 
 | File | Contents |
 |---|---|
@@ -333,10 +337,10 @@ The scripts only read the results, so you can run them as often as you like, als
 results. They take the results directory as a command-line argument.
 
 ```
-python analysis/summarize.py <time>                          # compare the ablations
-python analysis/summarize.py <time> --reference no_validation
-python analysis/mean_runs.py <time>                          # mean/std over each ablation's runs
-python analysis/plot_run.py <time>/<ablation>/run-01         # charts for one run
+uv run benchmark/analysis/summarize.py <time>                      # compare the ablations
+uv run benchmark/analysis/summarize.py <time> --reference no_validation
+uv run benchmark/analysis/mean_runs.py <time>                      # mean/std over each ablation's runs
+uv run benchmark/analysis/plot_run.py <time>/<ablation>/run-01     # charts for one run
 ```
 
 **`summarize.py`** writes `summary.txt` and `summary.json`. Per ablation it shows:
@@ -395,6 +399,12 @@ its run file.
 
 ## Dependencies
 
+Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
+both. `uv add <package>` and `uv remove <package>` change both files, and `uv lock --upgrade`
+moves the pins to the newest versions. pytest and locust are in the `dev` group and matplotlib,
+numpy and scipy in the `analysis` group. `uv sync` installs both groups;
+`uv sync --no-default-groups` installs only what the server needs.
+
 | Package | Why |
 |---|---|
 | `fastapi` | The HTTP server and its request/response models. Brings Pydantic, also used for the plan and the config |
@@ -405,8 +415,9 @@ its run file.
 | `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong; Rust used the `sqlparser` crate for the same job |
 | `python-dotenv` | Reads `.env` |
 | `pytest` | Tests |
-| `matplotlib` | `analysis/plot_run.py` charts |
-| `numpy`, `scipy` | `analysis/stats.py`: t interval and bootstrap |
+| `locust` | Load tests against a running server, in `tests/load_testing/` |
+| `matplotlib` | `benchmark/analysis/plot_run.py` charts |
+| `numpy`, `scipy` | `benchmark/analysis/stats.py`: t interval and bootstrap |
 
 ## What was simplified or dropped, and why
 
