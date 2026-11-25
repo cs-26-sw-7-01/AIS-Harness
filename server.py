@@ -14,6 +14,15 @@ from src.caching.cache import ensure_collection
 from src.core.config import load_config
 from src.pipeline import run_query
 
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+logger = logging.getLogger(__name__)
+
 load_dotenv()
 config = load_config()
 
@@ -35,16 +44,20 @@ class QueryRequest(BaseModel):
 
 
 class QueryResponse(BaseModel):
+    request_id: str
     vessels: list[dict]
     answer: str
 
 
 @app.post("/query")
 def query(request: QueryRequest) -> QueryResponse:
+    logger.info("Question: %s", request.prompt)
     report = run_query(request.prompt, config.pipeline)
     if report.error:
+        logger.error("Query failed: %s", report.error)
         raise HTTPException(status_code=500, detail=report.error)
-    return QueryResponse(vessels=report.rows, answer=report.answer)
+    logger.info("Question: %s | Answer: %s", request.prompt, report.answer)
+    return QueryResponse(request_id=request_id, vessels=report.rows, answer=report.answer)
 
 
 if __name__ == "__main__":

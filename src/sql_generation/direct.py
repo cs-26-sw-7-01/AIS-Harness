@@ -20,6 +20,10 @@ from src.core.db import TABLE_METADATA
 from src.core.llm import prompt_llm, strip_code_fences
 from src.sql_generation.plan import STRICT, Parameter, PlanError
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 ALLOWED_RELATIONS = {"ais_all", "zone", "vessels"}
 FORBIDDEN_FUNCTION_PREFIXES = (
     "pg_", "lo_", "dblink", "query_to_", "table_to_", "cursor_to_", "schema_to_", "database_to_",
@@ -254,6 +258,9 @@ def generate_sql(question: str, errors: Sequence[str] = ()) -> tuple[DirectTempl
         )
     reply = prompt_llm(question, instruction, purpose="generate_sql")
     generated = GeneratedSql.model_validate_json(strip_code_fences(reply))
+
+    logger.info("New generated template: %s", generated.query_template)
+    
     return generated.query_template, generated.corrected_question.strip()
 
 

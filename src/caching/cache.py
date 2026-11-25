@@ -6,6 +6,8 @@ new one (a coarse filter), and Jev then decides whether one of their templates r
 
 import os
 import uuid
+import logging
+
 from functools import cache
 
 import httpx
@@ -21,6 +23,8 @@ from benchmark.report import QueryReport
 
 # The embedding service returns vectors of this length.
 VECTOR_SIZE = 384
+
+logger = logging.getLogger(__name__)
 
 
 def embed(text: str) -> list[float]:
@@ -80,10 +84,14 @@ def select_cached_template(
 
     report.jev_candidates = len(descriptions)
     if not descriptions:
+        logger.info("Found no templates for '%s'", question)
         return None
+
+    logger.info("Found %s templates for '%s': %s", len(descriptions), question, templates)
 
     with report.stage("jev"):
         selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
+        logger.info("JEV selected: %s", selection)
     below_min_confidence = selection.confidence < config.jev_min_confidence
     report.jev = {
         "selected": selection.choice is not None,
@@ -136,3 +144,4 @@ def store_template(
     with report.stage("store_insert"):
         point = PointStruct(id=str(uuid.uuid4()), vector=embedding, payload=payload)
         qdrant().upsert(config.qdrant_collection, points=[point], wait=True)
+        logger.info("Inserted this payload into Qdrant: %s", payload)

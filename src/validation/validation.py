@@ -22,6 +22,10 @@ from pydantic import BaseModel
 from src.core.db import TABLE_METADATA, query_db
 from src.core.llm import prompt_llm, strip_code_fences
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 MAX_RETRIES = 3
 # The rows are pasted into a prompt, and a wrong query can return a huge result.
 MAX_DATA_CHARS = 20_000
@@ -95,11 +99,15 @@ def validate(
         # Go back to generation. A failed regeneration also counts as a retry.
         while True:
             if retries > MAX_RETRIES:
+                logger.error("Validation failed after max retries")
+                
                 raise ValidationError("validation failed after max retries: " + "; ".join(errors))
             try:
                 sql, template, corrected_question = regenerate(list(errors))
+                logger.info("New sql generated from validate: %s | template: %s", sql, template)
                 break
             except Exception as error:
+                logger.error("Failed generating new sql from validate: %s", error)
                 errors.append(f"plan regeneration failed: {error}")
                 retries += 1
 
@@ -116,6 +124,7 @@ def validate_attempt(sql: str, question: str, errors: list[str]) -> list[dict]:
 
     verdict = check_semantics(question, decomposed, sql, rows)
     if verdict.nli_label != "entailment":
+        logger.error("NLI label: %s", verdict.nli_label)
         # The reasoning tells the next generation what was wrong.
         raise ValidationError(f"semantic validation failed: {verdict.nli_label.capitalize()}: {verdict.reasoning}")
     return rows
@@ -123,6 +132,7 @@ def validate_attempt(sql: str, question: str, errors: list[str]) -> list[dict]:
 
 def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
     instruction = DECOMPOSE_INSTRUCTION
+    logger.info("Decomposing user question in validation")
     if errors:
         # Feed errors from previous attempts back in, so a retry can take them into account.
         instruction += (
@@ -147,6 +157,7 @@ def check_sql(question: str, decomposed: str, sql: str) -> str | None:
 
     validated_sql = one_line(checked.validated_sql)
     if not validated_sql:
+        logger.error("SQL does not answer question correctly")
         raise ValidationError("SQL validation response contained an empty validated_sql")
     if checked.error is None and validated_sql != one_line(sql):
         return f"SQL validator attempted to rewrite the query: {checked.reasoning}"
