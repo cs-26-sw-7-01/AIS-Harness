@@ -5,8 +5,9 @@ writes a query plan, the plan becomes SQL, and the SQL runs against the database
 template that works is stored in Qdrant. A later question that resembles a stored one can
 reuse its template without asking the LLM to write SQL again.
 
-The repository also contains a benchmark that runs the pipeline on a golden set of questions
-and compares variants of the pipeline ("ablations") with statistics.
+The repository also contains the web interface in `frontend/`, where you ask a question and
+see the vessels in the answer on a map, and a benchmark that runs the pipeline on a golden set
+of questions and compares variants of the pipeline ("ablations") with statistics.
 
 Each file is one topic and can be read from top to bottom.
 
@@ -30,6 +31,9 @@ Then, in the repository root:
 uv sync                     # installs Python (the version in .python-version) and the dependencies into .venv/
 cp .env.example .env        # then fill it in
 ```
+
+The web interface also needs [Node.js](https://nodejs.org) 20.9 or newer. `uv run dev.py`
+installs its npm packages, see [Run the app](#run-the-app).
 
 Run the commands in this README from the repository root, through `uv run`. It uses `.venv/`
 without activating it, and first brings it up to date with `uv.lock`, so nothing needs
@@ -78,6 +82,19 @@ Jev chooses among the stored templates that Qdrant found. It is
 [TypeSafe console](https://console.typesafe.ai/keys) and set `TYPESAFE_API_KEY`. `JEV_MODEL`
 is optional and defaults to `jev-latest`.
 
+## Run the app
+
+```
+uv run dev.py
+```
+
+This starts the backend on port 8080 and the web interface on http://localhost:3000, and stops
+both on Ctrl+C. The backend restarts when a Python file changes, and the page reloads when the
+frontend code changes. The frontend's npm packages are installed first when they are missing or
+out of date. If a port is taken by another program, it says so; choose other ports with
+`uv run dev.py --backend-port 8081 --frontend-port 3001`. The next two sections run each part on
+its own.
+
 ## Run the server
 
 ```
@@ -94,6 +111,21 @@ curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
 The response is `{"vessels": [<rows>], "answer": "<text answer>"}`. A pipeline failure gives
 status 500 with the failing stage and the error in `detail`. FastAPI serves the API
 description at `/docs`.
+
+## Run the frontend
+
+The web interface in `frontend/` is a Next.js app (React and TypeScript, with MapLibre for the
+map). With the server running:
+
+```
+cd frontend
+npm ci          # once, and again after package-lock.json changes
+npm run dev     # http://localhost:3000
+```
+
+It sends each question to the server at `http://localhost:8080`, or at `NEXT_PUBLIC_API_URL`
+when that is set (`frontend/lib/sendQuery.ts`), and shows the answer next to a map of the rows
+that have a position.
 
 ## Run the tests
 
@@ -368,9 +400,10 @@ its run file.
 
 Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
 both. `uv add <package>` and `uv remove <package>` change both files, and `uv lock --upgrade`
-moves the pins to the newest versions. pytest and locust are in the `dev` group and matplotlib,
-numpy and scipy in the `analysis` group. `uv sync` installs both groups;
-`uv sync --no-default-groups` installs only what the server needs.
+moves the pins to the newest versions. pytest, locust and watchfiles are in the `dev` group
+and matplotlib, numpy and scipy in the `analysis` group. `uv sync` installs both groups;
+`uv sync --no-default-groups` installs only what the server needs. The frontend's packages are
+in `frontend/package.json` and `frontend/package-lock.json`, managed with npm.
 
 | Package | Why |
 |---|---|
@@ -383,5 +416,6 @@ numpy and scipy in the `analysis` group. `uv sync` installs both groups;
 | `python-dotenv` | Reads `.env` |
 | `pytest` | Tests |
 | `locust` | Load tests against a running server, in `tests/load_testing/` |
+| `watchfiles` | Lets `uv run dev.py` restart the backend when a Python file changes, without scanning `frontend/` and `.venv/` |
 | `matplotlib` | `benchmark/analysis/plot_run.py` charts |
 | `numpy`, `scipy` | `benchmark/analysis/stats.py`: t interval and bootstrap |
