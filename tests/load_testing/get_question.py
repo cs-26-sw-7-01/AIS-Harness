@@ -9,6 +9,6 @@ def get_question() -> str:
     question = random.choice(questions)
 
     #optionally remove the question from the list to avoid repetition
-    #questions.remove(question)
+    questions.remove(question)
 
     return question

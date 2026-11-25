@@ -9,7 +9,7 @@ import logging
 from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -61,15 +61,32 @@ class QueryResponse(BaseModel):
 
 
 @app.post("/query")
-def query(request: QueryRequest) -> QueryResponse:
+def query(
+    request: QueryRequest,
+    response: Response,
+    collect_timings: bool = Header(default=False, alias="X-Collect-Timings"),
+) -> QueryResponse:
     request_id = str(request.request_id or uuid4())
     token = request_id_context.set(request_id)
     try:
         logger.info("Question: %s", request.prompt)
         report = run_query(request.prompt, config.pipeline)
+        timing_headers = {
+            "Server-Timing": ", ".join(
+                [f"total;dur={report.total_ms:.1f}"]
+                + [f"{stage};dur={duration:.1f}" for stage, duration in report.stage_ms.items()]
+            ),
+            "X-Query-Path": report.path,
+        }
         if report.error:
             logger.error("Query failed: %s", report.error)
-            raise HTTPException(status_code=500, detail=report.error)
+            raise HTTPException(
+                status_code=500,
+                detail=report.error,
+                headers=timing_headers if collect_timings else None,
+            )
+        if collect_timings:
+            response.headers.update(timing_headers)
         logger.info("Question: %s | Answer: %s", request.prompt, report.answer)
         return QueryResponse(vessels=report.rows, answer=report.answer)
     finally:

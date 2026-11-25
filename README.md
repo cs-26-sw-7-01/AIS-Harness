@@ -140,6 +140,24 @@ The integration tests cost a little money: they send three golden questions thro
 benchmark run and one golden question through the HTTP endpoint. They use their own Qdrant
 collection (`sql_queries_test`) and remove it afterwards.
 
+## Load testing
+
+Run the server in one terminal and Locust in another:
+
+```
+uv run locust -f tests/load_testing/locust.py --host http://127.0.0.1:8080 --headless -u 10 -r 1 -t 10m
+```
+
+Locust writes `tests/load_testing/results/locust-<timestamp>-<id>.json` when the run stops.
+The `config` at the start records the host, user count, spawn rate, run duration, and user
+wait range. Each request records the request ID, HTTP status, end-to-end client time, server
+pipeline time, cache path, and stage times. The summary includes client latency and total and
+average time per stage in seconds. Stage averages include only requests that ran that stage.
+It also records actual requests per second over the full test duration. The configured spawn
+rate is how quickly Locust starts users, not the request rate; request rate also depends on
+response time and the wait range. Stage totals add up time across requests; they are not
+wall-clock elapsed time.
+
 ## How a question is answered
 
 `pipeline.run_query` runs the steps below. Every step is timed as a named stage
