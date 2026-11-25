@@ -4,6 +4,9 @@ Run it with:  uvicorn server:app
 """
 
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+import logging
+from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -13,6 +16,23 @@ from pydantic import BaseModel
 from src.caching.cache import ensure_collection
 from src.core.config import load_config
 from src.pipeline import run_query
+
+request_id_context: ContextVar[str] = ContextVar("request_id", default="-")
+
+
+class RequestIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_context.get()
+        return True
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="request_id=%(request_id)s %(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+for handler in logging.getLogger().handlers:
+    handler.addFilter(RequestIdFilter())
+
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 config = load_config()
@@ -32,6 +52,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 class QueryRequest(BaseModel):
     prompt: str
+    request_id: UUID | None = None
 
 
 class QueryResponse(BaseModel):
@@ -41,10 +62,18 @@ class QueryResponse(BaseModel):
 
 @app.post("/query")
 def query(request: QueryRequest) -> QueryResponse:
-    report = run_query(request.prompt, config.pipeline)
-    if report.error:
-        raise HTTPException(status_code=500, detail=report.error)
-    return QueryResponse(vessels=report.rows, answer=report.answer)
+    request_id = str(request.request_id or uuid4())
+    token = request_id_context.set(request_id)
+    try:
+        logger.info("Question: %s", request.prompt)
+        report = run_query(request.prompt, config.pipeline)
+        if report.error:
+            logger.error("Query failed: %s", report.error)
+            raise HTTPException(status_code=500, detail=report.error)
+        logger.info("Question: %s | Answer: %s", request.prompt, report.answer)
+        return QueryResponse(vessels=report.rows, answer=report.answer)
+    finally:
+        request_id_context.reset(token)
 
 
 if __name__ == "__main__":

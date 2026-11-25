@@ -21,6 +21,10 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
 from src.core.llm import prompt_llm, strip_code_fences
 from src.caching.parameters import parse_day, parse_minute, parse_timestamp
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 TEXT_FIELDS = {
     "type_of_mobile", "nav_status", "imo", "callsign", "name", "ship_type", "cargo_type",
     "position_fixing_device", "destination", "eta",
@@ -354,6 +358,9 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
         )
     reply = prompt_llm(question, instruction, purpose="generate_plan")
     generated = GeneratedPlan.model_validate_json(strip_code_fences(reply))
+
+    logger.info("New query plan generated: %s", generated.query_plan)
+
     return generated.query_plan, generated.corrected_question.strip()
 
 

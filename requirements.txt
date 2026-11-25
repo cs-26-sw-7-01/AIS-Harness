@@ -9,3 +9,4 @@ pytest             # tests
 matplotlib         # analysis/ charts
 numpy              # analysis/ statistics
 scipy              # analysis/ statistics
+locust
