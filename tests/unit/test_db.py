@@ -1,11 +1,6 @@
-import re
-from pathlib import Path
-
 import pytest
 
 import src.core.db as db
-
-RUST_SCHEMA = Path("/home/user/rust-ref/crates/q2sql/src/database/schema.rs")
 
 
 class FakeConnection:
@@ -73,10 +68,3 @@ def test_vessel_catalogs_come_from_the_vessels_view(fake_db):
 def test_zone_catalog_lists_other_spellings(fake_db):
     fake_db["rows"] = [("AALBORG", "Aalborg", "Olborg, Alborg,")]
     assert db.load_zone_names() == {"AALBORG": ["Aalborg", "Olborg", "Alborg"]}
-
-
-def test_table_metadata_is_copied_word_for_word_from_rust():
-    if not RUST_SCHEMA.exists():
-        pytest.skip("Rust reference not available")
-    rust = re.search(r'r#"(.*?)"#;', RUST_SCHEMA.read_text(), re.S).group(1)
-    assert db.TABLE_METADATA == rust

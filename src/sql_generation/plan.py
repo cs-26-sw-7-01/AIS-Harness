@@ -333,7 +333,7 @@ def parse_ts_raw(value: str) -> tuple[str, datetime] | None:
 
 
 def camel_case(extractor: str) -> str:
-    """vessel_name_from_db -> VesselNameFromDb, the way the Rust version named extractors to Jev."""
+    """vessel_name_from_db -> VesselNameFromDb, the extractor name shown to Jev."""
     return "".join(part.capitalize() for part in extractor.split("_"))
 
 
@@ -357,7 +357,6 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
     return generated.query_plan, generated.corrected_question.strip()
 
 
-# Copied word for word from the Rust version (plan.rs INSTRUCTION).
 PLAN_INSTRUCTION = """
 Turn a question about AIS vessel reports into a reusable query template. Return ONLY JSON matching:
 {

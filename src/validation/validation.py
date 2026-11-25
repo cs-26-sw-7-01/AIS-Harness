@@ -169,7 +169,7 @@ def check_semantics(question: str, decomposed: str, sql: str, rows: list[dict]) 
     return SemanticsVerdict.model_validate_json(strip_code_fences(reply))
 
 
-# ---- The LLM instructions, copied word for word from the Rust version ----
+# ---- The LLM instructions ----
 
 DECOMPOSE_INSTRUCTION = """
 Decompose the free-text user input into structured parts for a ship-tracking query.

@@ -1,8 +1,7 @@
 """From the LLM's JSON reply to SQL: parsing the plan, checking it, filling in values, building SQL.
 
 Filling in values from a question (resolve.py) is tested in test_resolve.py. Here the values
-are passed to `to_sql` directly. Most cases are ported from the Rust tests
-test_functions_return_sql.rs and test_query_template.rs.
+are passed to `to_sql` directly.
 """
 
 import json
