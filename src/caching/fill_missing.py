@@ -141,7 +141,6 @@ def check_date_evidence(evidence: str, value: str) -> None:
         raise PlanError("invalid timestamp evidence")
 
 
-# Copied word for word from the Rust extract_parameters.rs.
 INSTRUCTION = """
 Extract unresolved parameters for an existing AIS query template. Return ONLY JSON:
 {"compatible":true,"parameters":{"slot":{"value":"value","evidence":"exact question substring","operator":null}}}

@@ -1,8 +1,6 @@
 """The LLM fallback: request size, reply shape and the evidence checks on every answer."""
 
 import json
-import re
-from pathlib import Path
 
 import httpx
 import pytest
@@ -11,8 +9,6 @@ from pydantic import BaseModel
 import src.caching.fill_missing as fill_missing
 from src.caching.fill_missing import Unresolved
 from src.sql_generation.plan import PlanError
-
-RUST_SOURCE = Path("/home/user/rust-ref/crates/q2sql/src/llm/extract_parameters.rs")
 
 
 class SmallTemplate(BaseModel):
@@ -48,13 +44,6 @@ def slot(extractor: str, candidates=()) -> list[Unresolved]:
     return [Unresolved("slot", extractor, list(candidates))]
 
 
-def test_instruction_is_copied_word_for_word_from_rust():
-    if not RUST_SOURCE.exists():
-        pytest.skip("Rust reference not available")
-    rust = re.search(r'const INSTRUCTION: &str = r#"(.*?)"#;', RUST_SOURCE.read_text(), re.S).group(1)
-    assert fill_missing.INSTRUCTION == rust
-
-
 def test_one_call_with_the_purpose_timeout_and_compact_json(monkeypatch):
     values = ask("ships near Kattegat", slot("zone_name_from_db", ["Kattegat", "Aalborg"]),
                  answer("Kattegat", "Kattegat"), monkeypatch)
@@ -69,7 +58,7 @@ def test_one_call_with_the_purpose_timeout_and_compact_json(monkeypatch):
         "resolved": {},
         "unresolved": [{"name": "slot", "extractor": "zone_name_from_db", "candidates": ["Kattegat", "Aalborg"]}],
     }
-    assert ", " not in call["prompt"]   # compact, like Rust's serde_json
+    assert ", " not in call["prompt"]   # compact
 
 
 def test_oversized_request_is_refused_before_calling_the_llm(monkeypatch):

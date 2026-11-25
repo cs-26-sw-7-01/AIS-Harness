@@ -55,7 +55,7 @@ class FakeTemplate(BaseModel):
 
 
 def template(**changes) -> FakeTemplate:
-    """Vessel name, zone and MMSI slots, as in the Rust tests."""
+    """Vessel name, zone and MMSI slots."""
     return FakeTemplate(parameters=[
         FakeParameter(name="vessel", extractor="vessel_name_from_db"),
         FakeParameter(name="zone", extractor="zone_name_from_db"),

@@ -264,9 +264,8 @@ def generate_sql(question: str, errors: Sequence[str] = ()) -> tuple[DirectTempl
     return generated.query_template, generated.corrected_question.strip()
 
 
-# Copied word for word from the Rust version (direct.rs RULES). Only the output contract and
-# the question conventions shared with plan.py are fixed here. How the SQL is written is left
-# to the LLM, since that is what direct mode measures.
+# Only the output contract and the question conventions shared with plan.py are fixed here.
+# How the SQL is written is left to the LLM, since that is what direct mode measures.
 RULES = """
 Write a PostgreSQL query that answers a question about AIS vessel reports, as a reusable
 template. Return ONLY JSON matching:

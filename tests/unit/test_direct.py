@@ -1,4 +1,4 @@
-"""Direct SQL templates, ported from the Rust tests in test_direct.rs. The LLM is a fake."""
+"""Direct SQL templates. The LLM is a fake."""
 
 import json
 

@@ -98,7 +98,6 @@ def load_zone_names() -> dict[str, list[str]]:
 
 
 # Schema description given to the LLM prompts that generate and validate SQL.
-# Copied word for word from the Rust schema.rs.
 TABLE_METADATA = """
         View: public.ais_all
         Purpose: one row per AIS position report from a vessel (Danish waters), covering

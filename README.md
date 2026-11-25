@@ -8,11 +8,7 @@ reuse its template without asking the LLM to write SQL again.
 The repository also contains a benchmark that runs the pipeline on a golden set of questions
 and compares variants of the pipeline ("ablations") with statistics.
 
-This is the Python version of the backend. It is a rewrite of the Rust crates in
-`cs-26-sw-7-01/project` (`crates/app`, `crates/q2sql`, `crates/query_embed`,
-`crates/benchmark`) and keeps their endpoint, pipeline stages, prompts and result files. The layout is flat on purpose: each
-file is one topic and can be read from top to bottom. See
-[Rust module to Python file](#rust-module-to-python-file) for where everything went.
+Each file is one topic and can be read from top to bottom.
 
 ## Install
 
@@ -59,7 +55,8 @@ connections. `database/migrations/` is kept as a reference for how the tables an
 ### LLM providers
 
 All LLM calls go through `prompt_llm` in `llm.py`, which calls the provider's
-OpenAI-compatible chat completions endpoint.
+OpenAI-compatible chat completions endpoint. A call times out after 120 seconds unless it sets
+a shorter limit.
 
 | `LLM_PROVIDER` | Default model | API key |
 |---|---|---|
@@ -232,7 +229,8 @@ when switching mode on a server.
 1. An LLM splits the question into structured parts, to strip noise from it.
 2. An LLM compares the SQL with the question. It may report an error but not rewrite the SQL.
 3. The SQL runs.
-4. An LLM judges whether the returned rows answer the question.
+4. An LLM judges whether the returned rows answer the question. It sees at most 20,000
+   characters of rows, so a query that returns a whole table cannot produce a huge paid prompt.
 
 Any failure (a step that errors, a database error, or a "no" in step 4) adds its error to a
 list and goes **back to plan generation**: the LLM writes a new plan (or new direct SQL)
@@ -262,7 +260,6 @@ config loads.
   | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
 
 - `[benchmark]`: what `uv run -m benchmark.main` runs.
-  command-line options.
 
   | Key | Meaning |
   |---|---|
@@ -320,8 +317,7 @@ the newest report for the requested vessel in that minute.
 
 ### Results
 
-Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`, in the same format the Rust
-benchmark wrote:
+Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`:
 
 | File | Contents |
 |---|---|
@@ -368,35 +364,6 @@ maximum over its runs, and writes `runs_mean.txt` and `runs_mean.json`.
 **`plot_run.py`** writes `stats.txt` and charts of where the time went in one run, next to
 its run file.
 
-## Rust module to Python file
-
-"q2sql", "app", "query_embed" and "benchmark" are the crates under `crates/` in the Rust repository `cs-26-sw-7-01/project`.
-
-| Rust | Python | Contents |
-|---|---|---|
-| `app/src/main.rs` | `server.py` | The FastAPI app and the `/query` endpoint |
-| `app/src/config.rs`, `config.toml` | `config.py`, `config.toml` | Settings, ablations and `[benchmark]` |
-| `app/src/lib.rs` (`run_query`, `generate_with`) | `pipeline.py` | The steps in order |
-| `app/src/lib.rs` (`select_cached_template`, `describe_template`, `store`), `query_embed/*` | `cache.py` | Embedding, Qdrant search and insert, choosing a template |
-| `app/src/jev.rs` | `jev.py` | The Jev client |
-| `app/src/answer.rs` | `answer.py` | The text answer, formatted from the rows |
-| `app/src/lib.rs` (`QueryReport`, `CacheReport`), `q2sql/src/trace.rs` | `report.py` | What a run reports back: path, cache decisions, stage times, LLM calls, database queries |
-| `q2sql/src/llm/llm_config.rs`, `prompt_llm.rs` | `llm.py` | LLM providers and `prompt_llm` |
-| `q2sql/src/llm/extract_parameters.rs`, part of `parameter_resolution.rs` | `fill_missing.py` | The LLM fallback for slots a reused template could not fill, and its evidence checks |
-| `q2sql/src/database/db.rs`, `schema.rs` | `db.py` | Read-only queries, name catalogs, the schema text for the LLM |
-| `q2sql/src/parameters.rs`, `datetime.rs` | `parameters.py` | Extracting values from a question |
-| `q2sql/src/sql_generation/parameter_resolution.rs` | `resolve.py` | Filling in a template's parameters, generated and cached mode |
-| `q2sql/src/sql_generation/plan.rs` | `plan.py` | The query plan model, its checks and the LLM instruction |
-| `q2sql/src/sql_generation/build_sql.rs` | `build_sql.py` | Plan to SQL |
-| `q2sql/src/sql_generation/direct.rs` | `direct.py` | Direct mode: SQL with placeholders and the read-only check |
-| `q2sql/src/validation/*` | `validation.py` | The validation loop and its three LLM prompts |
-| `benchmark/src/main.rs`, `matrix.rs`, `run.rs`, `record.rs`, `provenance.rs` | `benchmark.py` | Run order, manifest, one run, the question record, provenance |
-| `benchmark/src/scoring.rs` | `scoring.py` | Golden set, stored rows, pass/fail |
-| `benchmark/src/cli.rs` | `[benchmark]` in `config.toml` | Which ablations run |
-| `benchmark/golden_sample.json` | `golden_sample.json` | The golden questions, byte for byte |
-| `benchmark/analysis/` | `analysis/` | Statistics and charts, unchanged except for paths |
-| `crates/*/tests` | `tests/unit`, `tests/integration`, `analysis/tests` | Tests |
-
 ## Dependencies
 
 Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
@@ -412,37 +379,9 @@ numpy and scipy in the `analysis` group. `uv sync` installs both groups;
 | `httpx` | HTTP calls to the LLM, Jev and the embedding service; FastAPI's TestClient needs it too |
 | `psycopg[binary,pool]` | PostgreSQL driver with a small connection pool |
 | `qdrant-client` | Stores and searches the templates |
-| `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong; Rust used the `sqlparser` crate for the same job |
+| `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong |
 | `python-dotenv` | Reads `.env` |
 | `pytest` | Tests |
 | `locust` | Load tests against a running server, in `tests/load_testing/` |
 | `matplotlib` | `benchmark/analysis/plot_run.py` charts |
 | `numpy`, `scipy` | `benchmark/analysis/stats.py`: t interval and bootstrap |
-
-## What was simplified or dropped, and why
-
-| What | Why |
-|---|---|
-| Command-line arguments of the benchmark (`--ablation`, `--all`, `--runs`, `--limit`, `--reference`) and the `arguments` field in `manifest.json` | The same choices are made under `[benchmark]` and `repeats` in `config.toml`, and the manifest records them as `repeats`, `reference`, `question_limit` and `order`. Only the offline analysis scripts still take arguments |
-| Rust plumbing: async code, `Arc`/`OnceCell` shared state, error enums, the `TemplateGenerator` and `ResolvableTemplate` traits, the task-local trace recorder | They only exist because of Rust. Plain functions, exceptions and one `ContextVar` do the same job; FastAPI runs each request in a worker thread. The two template kinds simply offer the same few methods |
-| Some trace fields (`start_ms`, `prompt_chars`, `response_chars`, `acquire_ms`, a span's `ok`) | The analysis scripts do not read them. Stage, purpose, duration, rows and tokens are kept |
-| The `quoted_text` extractor | Rust removed it: users should not have to put values in quotes. Text values come from the plan or from the database catalogs |
-| Vessel names after cue words ("the vessel named X") | Names are matched only against the names in the database, as in Rust. A guessed name that does not exist only produced empty answers |
-| The LLM-written answer and `max_answer_data_chars` | The answer is formatted from the rows (`answer.py`). It is free, fast, and cannot claim "no matches" when there are rows |
-| `openapi.yaml` | It described an endpoint (`/api/query`) that never existed. FastAPI documents the real one at `/docs` |
-| Database setup | The database already exists on another server and this code never changes it. The migrations are kept as a reference only |
-| The Rust tests under `tests/unit/test_sql_generation` and `test_validation` | They were not wired into the test runner and used an old plan format |
-
-A few things deliberately differ from the Rust version:
-
-- **`qdrant_collection` is a config key.** Rust had the name `sql_queries` fixed in code.
-  The value is the same, so both versions share one template cache.
-- **Validation feedback includes the reasoning.** When the rows do not answer the question,
-  the new plan request gets the judge's reasoning ("semantic validation failed:
-  Contradiction: ..."), not only the label.
-- **Safety limits.** Database connections are read-only, LLM calls time out after 120
-  seconds, and the rows shown to the semantics check are capped at 20,000 characters so a
-  query that returns a whole table cannot produce a huge paid prompt.
-- **Result hashes.** The SHA-256 of returned rows is computed from Python's compact JSON,
-  which can write a decimal number differently from Rust. Scores are unaffected; only the
-  `sha256` of the same rows can differ between results written by the two versions.
