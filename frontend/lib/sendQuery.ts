@@ -4,11 +4,8 @@ export async function sendQuery(prompt: string) {
 
   const response = await fetch("http://localhost:8080/query", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Request-ID": requestId,
-    },
-    body: JSON.stringify({ prompt }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, request_id: requestId }),
   });
 
   if (!response.ok) {
