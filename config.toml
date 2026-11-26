@@ -31,15 +31,33 @@ validate = true
 #   "direct" - the LLM writes the SQL itself, with {{placeholders}} for parameters
 # The template cache holds one kind; erase Qdrant when switching on a server.
 sql_generation = "plan"
+# If the cache is used or not, used for measuring the baseline
+#   "false" - cache is not used, generation sql every time
+#   "true"  - cache is used, not neccessarily generating sql everytime
+cache = true
 
 # What `python benchmark.py` runs.
 [benchmark]
 # The ablations to run, in this order. Each name may be listed once.
-ablations = ["full", "no_validation"]
+ablations = [
+    "baseline",
+	"no_validation_plan_single_candidate",
+	"validation_plan_single_candidate",
+	"no_validation_direct_single_candidate",
+	"validation_direct_single_candidate",
+	"no_validation_plan_default_cache",
+	"validation_plan_default_cache",
+	"no_validation_direct_default_cache",
+	"validation_direct_default_cache",
+	"no_validation_plan_strict_cache",
+	"validation_plan_strict_cache",
+	"no_validation_direct_strict_cache",
+	"validation_direct_strict_cache",
+]
 # Only the first N golden questions, for a quick and cheap test. Remove the line to run them all.
-limit = 10
+limit = 110
 # The ablation the others are compared with. Optional; the first one listed when left out.
-# reference = "full"
+reference = "baseline"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
 # Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
@@ -48,38 +66,113 @@ limit = 10
 # that ablation (default 1).
 # A name may only contain letters, digits, '_' and '-', because it becomes a directory name.
 
-# The pipeline exactly as the server runs it.
-[ablations.full]
-# repeats = 10
 
-[ablations.no_validation]
-validate = false
-
-# Previous cache policy, retained as an explicit benchmark control.
-[ablations.no_validation_select_jev]
-validate = false
-jev_template_detail = "select_only"
-jev_min_confidence = 0.0
-
-# Isolate confidence gating from the template-description change below.
-[ablations.no_validation_min_conf]
-validate = false
-jev_template_detail = "select_only"
+[ablations.baseline]
+validate = true
+similarity_threshold = 0.65
 jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = plan
+repeats = 5
+cache = false
 
-# Jev sees each template's filters, parameter slots, ordering and limit, not just its columns.
-[ablations.no_validation_full_jev]
-validate = false
-jev_template_detail = "full"
-jev_min_confidence = 0.0
 
-# As above, but low-confidence Jev selections generate new SQL instead of being reused.
-[ablations.no_validation_full_jev_min_conf]
+[ablations.no_validation_plan_single_candidate]
 validate = false
-jev_template_detail = "full"
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = plan
+repeats = 5
+
+[ablations.validation_plan_single_candidate]
+validate = true
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = plan
+repeats = 5
+
+[ablations.no_validation_direct_single_candidate]
+validate = false
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = direct
+repeats = 5
+
+[ablations.validation_direct_single_candidate]
+validate = true
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = direct
+repeats = 5
+
+
+
+[ablations.no_validation_plan_default_cache]
+validate = false
+similarity_threshold = 0.65
 jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = plan
+repeats = 5
 
-[ablations.direct_validation_jev_full]
+[ablations.validation_plan_default_cache]
+validate = true
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = plan
+repeats = 5
+
+[ablations.no_validation_direct_default_cache]
 validate = false
-jev_template_detail = "full"
-sql_generation = "direct"
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = direct
+repeats = 5
+
+[ablations.validation_direct_default_cache]
+validate = true
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = direct
+repeats = 5
+
+
+
+[ablations.no_validation_plan_strict_cache]
+validate = false
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = plan
+repeats = 5
+
+[ablations.validation_plan_strict_cache]
+validate = true
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = plan
+repeats = 5
+
+[ablations.no_validation_direct_strict_cache]
+validate = false
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = direct
+repeats = 5
+
+[ablations.validation_direct_strict_cache]
+validate = true
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = direct
+repeats = 5
