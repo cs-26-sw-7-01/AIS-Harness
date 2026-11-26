@@ -19,6 +19,19 @@ def test_passes_only_on_exactly_the_expected_rows():
     assert not passes(EXPECTED, None)
 
 
+def test_origin_is_checked_against_the_golden_expectation():
+    returned = stored_rows(EXPECTED)
+
+    assert passes(EXPECTED, returned, "generated", "generated")
+    assert not passes(EXPECTED, returned, "generated", "cached")
+    assert not passes(EXPECTED, returned, "generated", None)
+    assert passes(EXPECTED, returned, None, "cached")
+
+
+def test_origin_is_not_checked_without_a_golden_baseline():
+    assert passes(EXPECTED, stored_rows(EXPECTED), None, "cached")
+
+
 def test_row_order_matters_and_numbers_are_compared_as_json():
     first, second = {"mmsi": 1}, {"mmsi": 2}
     assert not passes([first, second], stored_rows([second, first]))
@@ -68,6 +81,20 @@ def test_golden_set_loads_with_unique_ids():
     golden = golden_set()
     assert len(golden) == 110
     assert len({question["id"] for question in golden}) == 110
-    assert all(set(question) == {"id", "question", "expected_data"} for question in golden)
+    assert all(set(question) == {"id", "question", "expected_data", "expected_origin"} for question in golden)
+    assert all(question["expected_origin"] in {"cached", "generated"} for question in golden[:100])
+    assert all(question["expected_origin"] is None for question in golden[100:])
+    assert {
+        question["id"] for question in golden[:100] if question["expected_origin"] == "cached"
+    } == {
+        "q004", "q011", "q012", "q024", "q026", "q027", "q028", "q030", "q032",
+        "q033", "q036", "q037", "q038", "q039", "q040", "q041", "q051", "q052",
+        "q054", "q055", "q057", "q058", "q059", "q060", "q061", "q062", "q063",
+        "q064", "q065", "q066", "q067", "q068", "q069", "q070", "q071", "q074",
+        "q075", "q076", "q077", "q079", "q081", "q082", "q083", "q084", "q086",
+        "q087", "q088", "q092", "q096", "q097", "q098", "q099", "q100",
+    }
+    assert golden[0]["expected_origin"] == "generated"
+    assert golden[3]["expected_origin"] == "cached"
     assert len(golden_set(limit=3)) == 3
     assert len(golden_sha256()) == 64

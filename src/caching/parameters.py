@@ -334,7 +334,14 @@ def usable_zone_spellings(zones: dict[str, list[str]]) -> dict[str, list[str]]:
     return {name: [alias for alias in aliases if len(alias) >= 3] for name, aliases in zones.items()}
 
 
-DATABASE_EXTRACTORS = {"vessel_name_from_db", "ship_type_from_db", "zone_name_from_db"}
+DATABASE_EXTRACTORS = {
+    "vessel_name_from_db",
+    "ship_type_from_db",
+    "cargo_type_from_db",
+    "type_of_mobile_from_db",
+    "position_fixing_device_from_db",
+    "zone_name_from_db",
+}
 
 
 def database_candidates(question: str, extractor: str) -> list[str]:
@@ -347,6 +354,12 @@ def database_candidates(question: str, extractor: str) -> list[str]:
         known = {name: [] for name in db.load_vessel_names()}
     elif extractor == "ship_type_from_db":
         known = {ship_type: [] for ship_type in db.load_ship_types()}
+    elif extractor == "cargo_type_from_db":
+        known = {cargo_type: [] for cargo_type in db.load_cargo_types()}
+    elif extractor == "type_of_mobile_from_db":
+        known = {value: [] for value in db.load_type_of_mobile_values()}
+    elif extractor == "position_fixing_device_from_db":
+        known = {value: [] for value in db.load_position_fixing_devices()}
     elif extractor == "zone_name_from_db":
         known = usable_zone_spellings(db.load_zone_names())
     else:

@@ -108,9 +108,12 @@ curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
      -d '{"prompt": "what is the call sign of the vessel with IMO 9380673"}'
 ```
 
-The response is `{"vessels": [<rows>], "answer": "<text answer>"}`. A pipeline failure gives
-status 500 with the failing stage and the error in `detail`. FastAPI serves the API
-description at `/docs`.
+The response includes the matching vessel rows, a text answer, and its origin:
+`{"vessels": [<rows>], "answer": "<text answer>", "origin": "cached" | "generated"}`.
+`cached` means the request selected a stored query template, including when that template could
+not be filled and the pipeline generated fresh SQL as a fallback. `generated` means no cached
+template was selected. A pipeline failure gives status 500 with the failing stage and the error
+in `detail`. FastAPI serves the API description at `/docs`.
 
 ## Run the frontend
 
@@ -158,7 +161,7 @@ the stage it ran in. The benchmark writes all of that into its result files.
 2. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
    template's parameters are filled in from the new question and the SQL runs. Reused
    templates are not validated again. If the template cannot be filled in, the question
-   falls through to step 3 (path `cache_fallback`).
+   falls through to step 3 (path `cache_fallback`, answer origin `cached`).
 3. **Generate new SQL** (path `generated`).
    - `plan_generation`, `plan_resolve`: the LLM writes a query plan and a corrected version
      of the question, and the plan is turned into SQL from fixed building blocks.
@@ -188,6 +191,9 @@ has an `extractor`, which says what kind of value it is and how to find it in a 
 | `date_range_start`, `date_range_end` | The two ends of a period |
 | `vessel_name_from_db` | A vessel name that exists in the database |
 | `ship_type_from_db` | A ship type that exists in the database |
+| `cargo_type_from_db` | A cargo type from the `vessels` view |
+| `type_of_mobile_from_db` | A transponder class from the `vessels` view |
+| `position_fixing_device_from_db` | A device from the `vessels` view |
 | `zone_name_from_db` | A place from the `zone` table, see [Zones](#zones) |
 
 A template may use at most one parameter per extractor. A requested limit ("the 5 fastest")
@@ -197,10 +203,14 @@ candidates.
 `resolve.resolve_parameters` fills the slots in, in one of two modes:
 
 - **Generated mode** (a template the LLM just wrote). The LLM supplied the values together
-  with the template. They are checked and normalised, and there is no second LLM call.
+  with the template. They are checked and normalised; catalog-backed values must also match
+  values in the question and in the database. MMSI, call sign and IMO filters are also checked
+  for existence in `vessels`. There is no second LLM call.
 - **Cached mode** (a reused template). Stored values are ignored. The values are extracted
-  from the new question with plain code (`parameters.py`). Vessel names, ship types and
-  zones are matched against the names in the database.
+  from the new question with plain code (`parameters.py`). Vessel names, ship types, cargo
+  types, transponder classes, positioning devices and zones are matched against database
+  catalogs. Explicit MMSI, call sign and IMO values are format-checked and verified against
+  indexed values in `vessels`.
 
 **LLM fallback.** If a slot of a reused template is not found or is ambiguous, one LLM call
 (`fill_missing.py`) is made for all such slots together. It gets the question, the template,
@@ -230,10 +240,11 @@ which lets Postgres skip the daily tables it does not need.
 ### The `vessels` view
 
 `ais_all` holds every position report. `vessels` is a materialized view with one row per
-vessel: its most common known name, ship type and other static details. The lists of vessel
-names and ship types that parameters are matched against come from this view, and are loaded
-once and kept until the server restarts. The database holds vessel reports only (Class A and
-Class B transponders).
+vessel: its most common known name, ship type and other static details. Catalogs for vessel
+names, ship types, cargo types, transponder classes and positioning devices come from this
+view, and are loaded once and kept until the server restarts. MMSI, call sign and IMO filters
+are checked against the view's indexed columns. The database holds vessel reports only
+(Class A and Class B transponders).
 
 ### Zones
 
@@ -316,9 +327,9 @@ To add a new setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
 ## Benchmark
 
 The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
-rows) through the pipeline for one or more ablations. It has two steps: `benchmark/main.py`
-runs the pipeline and writes result files, and the scripts in `benchmark/analysis/` read those
-files and do all the statistics and charts.
+rows and answer origins) through the pipeline for one or more ablations. It has two
+steps: `benchmark/main.py` runs the pipeline and writes result files, and the scripts in
+`benchmark/analysis/` read those files and do all the statistics and charts.
 
 ```
 uv run -m benchmark.main                         # 1. run what [benchmark] in config.toml says
@@ -340,9 +351,13 @@ and Jev APIs for every question; use `limit` for a cheap first try.
 - **One run:** Qdrant is emptied, then the golden questions run in file order. The run file
   is saved after every question (written to a temporary file and then renamed), so a crash
   loses at most one question and never leaves a half-written file.
-- **Scoring:** a question passes when its returned rows exactly equal `expected_data` in the
-  golden set: same columns, values and row order. Errors count as failures. The benchmark
-  records pass/fail in the run file, and the analysis reads it from there.
+- **Scoring:** a question passes when its returned rows exactly equal `expected_data`. An
+  ablation can also check the answer origin against `expected_origin` in the golden set by
+  setting `origin = true` (false by default). For q001-q100, expected origins reflect the
+  complete cold run `2026-11-16_12-43-44` in file order, which had 53 cache reuses. The newer
+  q101-q110 questions were not covered by a complete historical run, so their expected origins
+  are `null` and are not compared. The configured `full` and `no_validation` ablations enable
+  this check. Actual and expected origins are recorded in each run file either way.
 
 Time-specific golden questions use minute precision (`HH:MM`). Their expected rows come from
 the newest report for the requested vessel in that minute.

@@ -21,6 +21,7 @@ import math
 import re
 from typing import Any
 
+import src.core.db as db
 import src.caching.parameters as parameters
 from src.caching.fill_missing import MAX_CANDIDATES, Unresolved, fill_missing
 from src.caching.parameters import DATABASE_EXTRACTORS, Ambiguous, ExtractionError, NotFound
@@ -35,7 +36,17 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
     unresolved = []
     for parameter in template.parameters:
         if not cached and parameter.value is not None:
-            values[parameter.name] = check_value(parameter.extractor, parameter.value)
+            value = check_value(parameter.extractor, parameter.value)
+            if parameter.extractor in {"mmsi", "callsign", "imo"} and not value_is_in_question(question, value):
+                raise PlanError(f"'{parameter.name}' is not present in the question")
+            if parameter.extractor in DATABASE_EXTRACTORS:
+                candidates = parameters.database_candidates(question, parameter.extractor)
+                supplied = parameters.database_candidates(str(value), parameter.extractor)
+                matches = [candidate for candidate in supplied if candidate in candidates]
+                if len(matches) != 1:
+                    raise PlanError(f"'{parameter.name}' is not a known value mentioned in the question")
+                value = matches[0]
+            values[parameter.name] = value
         elif parameter.extractor in DATABASE_EXTRACTORS:
             candidates = parameters.database_candidates(question, parameter.extractor)
             if not candidates:
@@ -69,8 +80,18 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
     if unresolved:
         values.update(fill_missing(question, template.reusable_template(), values, unresolved))
 
+    for parameter in template.parameters:
+        if parameter.extractor in {"mmsi", "callsign", "imo"}:
+            if not db.vessel_identifier_exists(parameter.extractor, values[parameter.name]):
+                raise NotFound(f"unknown vessel {parameter.extractor}")
+
     check_date_range(template, values)
     return template.to_sql(values, canonical_zones)
+
+
+def value_is_in_question(question: str, value: Any) -> bool:
+    tokens = parameters.words(question)
+    return bool(parameters.find_phrase(tokens, parameters.words(str(value))))
 
 
 def extract_value(question: str, template, parameter) -> Any:

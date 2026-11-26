@@ -34,6 +34,7 @@ def test_the_real_config_file_loads_with_the_server_defaults():
     assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
     assert (pipeline.jev_template_detail, pipeline.jev_min_confidence) == ("full", 0.85)
     assert config.ablations["full"].pipeline == pipeline
+    assert config.ablations["full"].origin and config.ablations["no_validation"].origin
     assert len(config.ablations) == 7
     assert config.ablations["direct_validation_jev_full"].pipeline.sql_generation == "direct"
     assert config.benchmark.ablations
@@ -45,6 +46,7 @@ def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
 
     assert full.pipeline == config.pipeline
     assert full.repeats == 1
+    assert full.origin is False
     assert no_validation.pipeline.validate is False
     assert no_validation.pipeline.candidate_limit == 10
     assert no_validation.repeats == 3
@@ -56,6 +58,13 @@ def test_the_benchmark_reference_is_the_first_ablation_unless_set():
     with_reference = BASE.replace('ablations = ["full", "no_validation"]',
                                   'ablations = ["full", "no_validation"]\nreference = "no_validation"')
     assert parse_config(with_reference).benchmark.reference == "no_validation"
+
+
+def test_origin_scoring_can_be_enabled_for_an_ablation():
+    config = parse_config(BASE.replace("[ablations.full]\n", "[ablations.full]\norigin = true\n"))
+
+    assert config.ablations["full"].origin is True
+    assert config.ablations["no_validation"].origin is False
 
 
 @pytest.mark.parametrize("old, new", [
@@ -70,6 +79,7 @@ def test_the_benchmark_reference_is_the_first_ablation_unless_set():
     ("repeats = 3", "repeats = 0"),
     ("repeats = 3", "repeats = 2.0"),                                # not a whole number
     ("repeats = 3", "repeats = true"),
+    ('[ablations.full]\n', '[ablations.full]\norigin = "true"\n'),
     ('ablations = ["full", "no_validation"]', 'ablations = ["missing"]'),
     ('ablations = ["full", "no_validation"]', 'ablations = ["full", "full"]'),
     ('ablations = ["full", "no_validation"]', 'ablations = ["full"]\nreference = "no_validation"'),

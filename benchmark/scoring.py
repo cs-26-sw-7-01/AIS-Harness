@@ -1,7 +1,6 @@
-"""The golden set, how returned rows are kept in the result files, and the scorer.
+"""The golden set, how returned rows are kept in result files, and the scorer.
 
-The scorer works on the stored form of the rows, so the score always matches what the
-run file holds.
+The scorer checks stored rows and allowed answer origins, so the score matches the run file.
 """
 
 import hashlib
@@ -15,7 +14,7 @@ MAX_STORED_ROWS = 1000
 
 
 def golden_set(limit: int | None = None) -> list[dict]:
-    """The golden questions: [{"id": ..., "question": ..., "expected_data": [...]}, ...]."""
+    """The golden questions include expected_data and allowed expected_origin values."""
     return json.loads(GOLDEN_FILE.read_text(encoding="utf-8"))[:limit]
 
 
@@ -59,13 +58,19 @@ def stored_rows(rows: list) -> dict:
     return stored
 
 
-def passes(expected: list, returned: dict | None) -> bool:
-    """The scorer: a question passes when the returned rows are exactly the expected rows,
-    with the same columns and values in the same order. No result (an error) is a fail.
+def passes(
+    expected: list,
+    returned: dict | None,
+    expected_origin: str | None = None,
+    returned_origin: str | None = None,
+) -> bool:
+    """A question passes when the returned rows and, when specified, origin match expectations.
 
     Compared through the hash, which works for both stored forms. It is also stricter than
     Python's `==`, where 1 == 1.0 == True: as JSON those are three different values.
     """
     if returned is None:
+        return False
+    if expected_origin is not None and returned_origin != expected_origin:
         return False
     return returned["row_count"] == len(expected) and returned["sha256"] == rows_sha256(expected)

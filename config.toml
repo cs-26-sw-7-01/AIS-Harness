@@ -25,7 +25,7 @@ jev_timeout_secs = 30
 # The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
 jev_min_confidence = 0.85
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.
-validate = true
+validate = false
 # How new SQL is written. Everything else (parameter resolution, validation, caching) is shared.
 #   "plan"   - the LLM writes a query plan that is built into SQL from building blocks
 #   "direct" - the LLM writes the SQL itself, with {{placeholders}} for parameters
@@ -42,18 +42,18 @@ limit = 10
 # reference = "full"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
-# Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
-# so everything listed here is a deliberate difference from the server.
-# The one key that is not a pipeline setting is `repeats`: how many times the benchmark runs
-# that ablation (default 1).
+# Pipeline keys override [pipeline]. `repeats` controls run count (default 1), and `origin`
+# enables answer-origin scoring against the golden set (default false).
 # A name may only contain letters, digits, '_' and '-', because it becomes a directory name.
 
 # The pipeline exactly as the server runs it.
 [ablations.full]
+origin = true
 # repeats = 10
 
 [ablations.no_validation]
 validate = false
+origin = true
 
 # Previous cache policy, retained as an explicit benchmark control.
 [ablations.no_validation_select_jev]
