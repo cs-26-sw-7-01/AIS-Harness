@@ -58,10 +58,10 @@ class QueryReport:
 
     @property
     def origin(self) -> AnswerOrigin | None:
-        """The origin of a successful answer, or None when the pipeline failed."""
-        if self.path == "cache_reuse":
+        """The answer's pipeline origin, or None when the pipeline failed."""
+        if self.path in {"cache_reuse", "cache_fallback"}:
             return "cached"
-        if self.path in {"generated", "cache_fallback"}:
+        if self.path == "generated":
             return "generated"
         return None
 

@@ -140,7 +140,7 @@ def test_a_template_that_cannot_be_filled_in_falls_back_to_generating(fakes, mon
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.error, report.sql) == ("cache_fallback", None, SQL[PLAN])
-    assert report.origin == "generated"
+    assert report.origin == "cached"
     assert not report.jev_hit
     assert fakes == [("Fixed?", PLAN)]
     assert list(report.stage_ms) == ["embed_question", "template_resolve", "plan_generation", "plan_resolve",

@@ -9,7 +9,7 @@ from benchmark.report import QueryReport
 
 @pytest.mark.parametrize(
     ("path", "origin"),
-    [("cache_reuse", "cached"), ("generated", "generated"), ("cache_fallback", "generated")],
+    [("cache_reuse", "cached"), ("generated", "generated"), ("cache_fallback", "cached")],
 )
 def test_query_endpoint_returns_rows_answer_and_origin(monkeypatch, path, origin):
     report = QueryReport(

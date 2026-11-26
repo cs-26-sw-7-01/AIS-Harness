@@ -254,6 +254,18 @@ def test_ship_type_comes_from_the_database(monkeypatch):
     assert parameters.database_candidates("cargo and tanker ships", "ship_type_from_db") == ["Cargo", "Tanker"]
 
 
+@pytest.mark.parametrize("extractor, loader, question, expected", [
+    ("cargo_type_from_db", "load_cargo_types", "ships with cargo type category y", ["Category Y"]),
+    ("type_of_mobile_from_db", "load_type_of_mobile_values", "class a transponders", ["Class A"]),
+    ("position_fixing_device_from_db", "load_position_fixing_devices", "uses combined gps/glonass", ["Combined GPS/GLONASS"]),
+])
+def test_static_vessel_values_are_matched_against_view_catalogs(
+    monkeypatch, extractor, loader, question, expected,
+):
+    monkeypatch.setattr(db, loader, lambda: expected)
+    assert parameters.database_candidates(question, extractor) == expected
+
+
 ZONES = {
     "AALBORG": ["Aalborg", "Olborg", "Alborg"],
     "Kattegat": ["Kattegat", "The Kattegat"],
