@@ -1,8 +1,9 @@
 """The QoS experiment: how the backend behaves with one copy and with three, under light and heavy
 load, and when a copy is killed. Runs in the kind cluster from `uv run deploy/cluster.py up`.
 
-    uv run deploy/qos/experiment.py               the LLM is gemma3:1b on this computer's Ollama
-    uv run deploy/qos/experiment.py --llm fake    a fake LLM: a fixed delay, and no limit at all
+    uv run deploy/qos/experiment.py                    the LLM is gemma3:1b on this computer's Ollama
+    uv run deploy/qos/experiment.py --llm gemma4:e2b   the same, with another model Ollama has
+    uv run deploy/qos/experiment.py --llm fake         a fake LLM: a fixed delay, and no limit at all
 
 Each scenario puts Locust load on the backend for --duration seconds. In a kill scenario the
 process in one backend container is killed halfway, as in a crash, and Kubernetes restarts it.
@@ -36,10 +37,8 @@ HERE = Path(__file__).resolve().parent
 CONTEXT = "kind-sw7"  # every kubectl command names it, so no other cluster is ever touched
 NAMESPACE = "qos"
 BACKEND_URL = "http://localhost:30090"
-LLM_URLS = {
-    "ollama": "http://host.docker.internal:11434/v1/chat/completions",
-    "fake": "http://fake-llm:8000/v1/chat/completions",
-}
+OLLAMA_URL = "http://host.docker.internal:11434/v1/chat/completions"  # this computer's Ollama, from a pod
+FAKE_LLM_URL = "http://fake-llm:8000/v1/chat/completions"
 
 # Chart colors (light chart surface): categorical slots 1 and 2, the "critical" status color, ink.
 SURFACE, INK, INK_SECONDARY, INK_MUTED = "#fcfcfb", "#0b0b0b", "#52514e", "#898781"
@@ -103,8 +102,8 @@ class Result:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--llm", choices=["ollama", "fake"], default="ollama")
-    parser.add_argument("--model", default="gemma3:1b", help="the Ollama model (with --llm ollama)")
+    parser.add_argument("--llm", default="gemma3:1b", metavar="MODEL",
+                        help="a model on this computer's Ollama, such as gemma4:e2b, or fake (default: gemma3:1b)")
     parser.add_argument("--duration", type=int, default=60, help="seconds of load per scenario")
     parser.add_argument("--light-users", type=int, default=2)
     parser.add_argument("--heavy-users", type=int, default=24)
@@ -112,8 +111,9 @@ def main() -> None:
     args = parser.parse_args()
 
     check_cluster()
-    if args.llm == "ollama":
-        check_ollama_model(args.model)
+    fake = args.llm == "fake"
+    if not fake:
+        check_ollama_model(args.llm)
     scenarios = [
         Scenario("1 copy, light load", 1, args.light_users),
         Scenario("3 copies, light load", 3, args.light_users),
@@ -122,16 +122,15 @@ def main() -> None:
         Scenario("1 copy, killed halfway", 1, args.kill_users, kill=True),
         Scenario("3 copies, one killed halfway", 3, args.kill_users, kill=True),
     ]
-    llm = f"{args.model} on this computer's Ollama" if args.llm == "ollama" else "the fake LLM (about 1.4 s per call, no limit)"
+    llm = "the fake LLM (about 1.4 s per call, no limit)" if fake else f"{args.llm} on this computer's Ollama"
 
     print(f"Deploying the experiment, with {llm} as the LLM ...", flush=True)
     wait_until_previous_run_is_removed()
     out = HERE / "results" / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     out.mkdir(parents=True)
     kubectl("apply", "-f", str(HERE.parents[0] / "k8s" / "qos.yaml"), quiet=True)
-    model = args.model if args.llm == "ollama" else "fake"
-    kubectl("-n", NAMESPACE, "set", "env", "deployment/backend", f"LLM_API_URL={LLM_URLS[args.llm]}", f"LLM_MODEL={model}",
-            quiet=True)
+    kubectl("-n", NAMESPACE, "set", "env", "deployment/backend", f"LLM_API_URL={FAKE_LLM_URL if fake else OLLAMA_URL}",
+            f"LLM_MODEL={args.llm}", quiet=True)
     results = []
     try:
         for number, scenario in enumerate(scenarios, start=1):
@@ -222,7 +221,8 @@ def check_ollama_model(model: str) -> None:
     except OSError:
         sys.exit("Ollama is not running on this computer. Start it, or use --llm fake.")
     if model not in models and f"{model}:latest" not in models:
-        sys.exit(f"Ollama does not have {model} yet: run `ollama pull {model}` first.")
+        sys.exit(f"Ollama does not have {model} yet: run `ollama pull {model}` first, "
+                 "or pick a model it has (`ollama list`) with --llm.")
 
 
 # ---- Load ----

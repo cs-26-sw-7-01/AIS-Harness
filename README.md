@@ -323,8 +323,9 @@ through the whole pipeline, so it calls the real LLM, Jev and services.
 ### QoS experiment
 
 ```
-uv run deploy/qos/experiment.py               # the LLM is gemma3:1b on this computer's Ollama
-uv run deploy/qos/experiment.py --llm fake    # a fake LLM: about 1.4 s per call, and no limit
+uv run deploy/qos/experiment.py                    # the LLM is gemma3:1b on this computer's Ollama
+uv run deploy/qos/experiment.py --llm gemma4:e2b   # the same, with another model Ollama has
+uv run deploy/qos/experiment.py --llm fake         # a fake LLM: about 1.4 s per call, and no limit
 ```
 
 Runs in the Kubernetes cluster. Locust puts load on a backend whose pipeline is simulated
