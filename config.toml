@@ -25,15 +25,15 @@ jev_timeout_secs = 30
 # The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
 jev_min_confidence = 0.85
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.
-validate = false
+validate = true
 # How new SQL is written. Everything else (parameter resolution, validation, caching) is shared.
 #   "plan"   - the LLM writes a query plan that is built into SQL from building blocks
 #   "direct" - the LLM writes the SQL itself, with {{placeholders}} for parameters
 # The template cache holds one kind; erase Qdrant when switching on a server.
 sql_generation = "plan"
 # If the cache is used or not, used for measuring the baseline
-#   "false" - cache is not used, generation sql every time
-#   "true"  - cache is used, not neccessarily generating sql everytime
+#   false - cache is not used, generation sql every time
+#   true  - cache is used, not neccessarily generating sql everytime
 cache = true
 
 # What `python benchmark.py` runs.
@@ -60,24 +60,45 @@ limit = 110
 reference = "baseline"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
-# Pipeline keys override [pipeline]. `repeats` controls run count (default 1), and `origin`
-# enables answer-origin scoring against the golden set (default false).
+# Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
+# so everything listed here is a deliberate difference from the server.
+# The one key that is not a pipeline setting is `repeats`: how many times the benchmark runs
+# that ablation (default 1).
 # A name may only contain letters, digits, '_' and '-', because it becomes a directory name.
 
-# The pipeline exactly as the server runs it.
-[ablations.full]
-# repeats = 10
+
+[ablations.baseline]
+validate = true
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+repeats = 5
+cache = false
+
 
 [ablations.no_validation_plan_single_candidate]
-validate = false
-
-# Previous cache policy, retained as an explicit benchmark control.
-[ablations.no_validation_select_jev]
 validate = false
 similarity_threshold = 0.50
 jev_min_confidence = 0.00
 candidate_limit = 1
-sql_generation = direct
+sql_generation = "plan"
+repeats = 5
+
+[ablations.validation_plan_single_candidate]
+validate = true
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = "plan"
+repeats = 5
+
+[ablations.no_validation_direct_single_candidate]
+validate = false
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_single_candidate]
@@ -85,7 +106,7 @@ validate = true
 similarity_threshold = 0.50
 jev_min_confidence = 0.00
 candidate_limit = 1
-sql_generation = direct
+sql_generation = "direct"
 repeats = 5
 
 
@@ -95,7 +116,7 @@ validate = false
 similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 10
-sql_generation = plan
+sql_generation = "plan"
 repeats = 5
 
 [ablations.validation_plan_default_cache]
@@ -103,7 +124,7 @@ validate = true
 similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 10
-sql_generation = plan
+sql_generation = "plan"
 repeats = 5
 
 [ablations.no_validation_direct_default_cache]
@@ -111,7 +132,7 @@ validate = false
 similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 10
-sql_generation = direct
+sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_default_cache]
@@ -119,7 +140,7 @@ validate = true
 similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 10
-sql_generation = direct
+sql_generation = "direct"
 repeats = 5
 
 
@@ -129,7 +150,7 @@ validate = false
 similarity_threshold = 0.80
 jev_min_confidence = 0.95
 candidate_limit = 25
-sql_generation = plan
+sql_generation = "plan"
 repeats = 5
 
 [ablations.validation_plan_strict_cache]
@@ -137,7 +158,7 @@ validate = true
 similarity_threshold = 0.80
 jev_min_confidence = 0.95
 candidate_limit = 25
-sql_generation = plan
+sql_generation = "plan"
 repeats = 5
 
 [ablations.no_validation_direct_strict_cache]
@@ -145,7 +166,7 @@ validate = false
 similarity_threshold = 0.80
 jev_min_confidence = 0.95
 candidate_limit = 25
-sql_generation = direct
+sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_strict_cache]
@@ -153,5 +174,5 @@ validate = true
 similarity_threshold = 0.80
 jev_min_confidence = 0.95
 candidate_limit = 25
-sql_generation = direct
+sql_generation = "direct"
 repeats = 5
