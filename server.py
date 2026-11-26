@@ -9,10 +9,11 @@ import logging
 from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from benchmark.report import QueryReport
 from src.caching.cache import ensure_collection
 from src.core.config import load_config
 from src.pipeline import run_query
@@ -61,19 +62,34 @@ class QueryResponse(BaseModel):
 
 
 @app.post("/query")
-def query(request: QueryRequest) -> QueryResponse:
+def query(request: QueryRequest, response: Response) -> QueryResponse:
     request_id = str(request.request_id or uuid4())
     token = request_id_context.set(request_id)
     try:
         logger.info("Question: %s", request.prompt)
         report = run_query(request.prompt, config.pipeline)
+        headers = how_it_was_answered(report)
         if report.error:
             logger.error("Query failed: %s", report.error)
-            raise HTTPException(status_code=500, detail=report.error)
+            raise HTTPException(status_code=500, detail=report.error, headers=headers)
+        response.headers.update(headers)
         logger.info("Question: %s | Answer: %s", request.prompt, report.answer)
         return QueryResponse(vessels=report.rows, answer=report.answer)
     finally:
         request_id_context.reset(token)
+
+
+def how_it_was_answered(report: QueryReport) -> dict[str, str]:
+    """Headers that tell a load test (deploy/qos/cache_experiment.py) how the answer was made: its
+    path (cache_reuse, cache_fallback, generated or failed), the paid calls it took, and the time
+    per stage. The browser's network panel shows Server-Timing too."""
+    stages = {**report.stage_ms, "total": report.total_ms}
+    return {
+        "X-Answer-Path": report.path,
+        "X-LLM-Calls": str(len(report.llm_calls)),
+        "X-Jev-Calls": "1" if "jev" in report.stage_ms else "0",  # Jev is asked only when Qdrant finds candidates
+        "Server-Timing": ", ".join(f"{stage};dur={ms:.0f}" for stage, ms in stages.items()),
+    }
 
 
 if __name__ == "__main__":

@@ -83,6 +83,11 @@ spec:
     metadata:
       labels: {app: fake-llm}
     spec:
+      # On the control plane, never on a worker: the experiment freezes a worker, and the LLM must
+      # not freeze with it.
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       containers:
         - name: fake-llm
           image: sw7-backend:dev

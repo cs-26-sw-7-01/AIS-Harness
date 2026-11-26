@@ -323,16 +323,56 @@ through the whole pipeline, so it calls the real LLM, Jev and services.
 ### QoS experiment
 
 ```
-uv run deploy/qos/experiment.py                    # the LLM is gemma3:1b on this computer's Ollama
-uv run deploy/qos/experiment.py --llm gemma4:e2b   # the same, with another model Ollama has
-uv run deploy/qos/experiment.py --llm fake         # a fake LLM: about 1.4 s per call, and no limit
+uv run deploy/qos/experiment.py                           # every family once, 60 s runs (~25 min)
+uv run deploy/qos/experiment.py --suite full --repeat 3   # more scenarios, each three times (~2 h)
+uv run deploy/qos/experiment.py --only load,crash         # some of the families
+uv run deploy/qos/experiment.py --llm gemma4:e2b          # this computer's Ollama instead of the fake LLM
+uv run deploy/qos/experiment.py --dry-run                 # only show what would run, and how long it takes
 ```
 
-Runs in the Kubernetes cluster. Locust puts load on a backend whose pipeline is simulated
-(`deploy/qos/sim_server.py`): the real server and `llm.py`, but each question makes two LLM calls
-and skips the other services, so it costs nothing. Six 60 s scenarios: one and three copies under
-light and heavy load, and a copy killed halfway, as in a crash, with one and with three copies.
-The table, two charts and the request logs go to `deploy/qos/results/<time>/report.md`.
+Runs in the Kubernetes cluster, in its own namespace. Locust puts load on a backend whose pipeline
+is simulated (`deploy/qos/sim_server.py`): the real server and `llm.py`, but each question makes
+two LLM calls and skips the other services, so it costs nothing. The LLM is a fake one
+(`deploy/qos/fake_llm.py`, about 1.4 s per call, with no limit): a single Ollama answers one call
+at a time for every copy, so with it more copies cannot answer more. About 12 users fill one copy
+(it answers 8 questions at once, and each user pauses 1-2 s between questions).
+
+| Family | What happens | What it shows |
+|---|---|---|
+| `load` | 1 and 3 copies with 12, 24 and 48 users (full: 6 to 72) | Where answers slow down and start to fail |
+| `scaling` | 1, 3 and 6 copies (full: 1, 2, 3, 6), 24 users per copy | How many answers/s more copies give |
+| `crash` | One copy's process killed halfway (full: also two at once) | The failed requests and the time without answers |
+| `frozen` | A worker node frozen for a minute (`docker pause`), as a hung machine | Kubernetes notices it after 40-50 s, a crash after 1 s |
+| `update` | A rolling update during the load | Whether replacing every copy loses requests |
+| `llm` | The fake LLM at 5 s per call, then failing 10% of its calls | How trouble at the LLM reaches the users |
+| `overload` | 1 copy with 60 users, without and with a limit of 8 waiting questions | Turning questions away at once instead of making everyone wait |
+
+The table, three charts and the request logs go to `deploy/qos/results/<time>/report.md`. All the
+kind nodes share this computer, so more copies show the scaling past one copy's limit, not the
+gain from more hardware.
+
+### Cache experiment
+
+```
+uv run deploy/cluster.py up --local                                            # the cluster's own database, Qdrant and embedder
+uv run deploy/cluster.py ingest --from 2026-09-08 --to 2026-09-14 --hours 24   # the golden sample's week, all of it
+uv run deploy/qos/cache_experiment.py                                          # 1 user, then 4 users, all 110 golden questions each
+uv run deploy/qos/cache_experiment.py --users 4 --same-order                   # 4 users asking each new question at the same moment
+```
+
+The golden questions go through the real pipeline in the cluster, starting from an empty template
+cache. Each user asks every question once, in its own random order, so later askers can reuse the
+templates earlier ones stored, also for other questions of the same shape. The backend says how it
+made each answer in response headers (`server.py`): `X-Answer-Path` (`cache_reuse`,
+`cache_fallback`, `generated` or `failed`), `X-LLM-Calls`, `X-Jev-Calls` and `Server-Timing`. The
+report in `deploy/qos/results/cache-<time>/` shows the share of answers from stored templates as
+the cache fills, the response times of reused and new SQL, where the time goes stage by stage, the
+paid calls made, and the questions that got new SQL more than once.
+
+**It costs money:** once the cache holds templates, nearly every question goes to Jev (TypeSafe's
+paid API), and new SQL takes several calls to the LLM in `.env`. It asks before it starts, and it
+refuses to run unless the backend uses the cluster's own Qdrant, since every run empties the
+template cache. Loading the whole week takes about 42 GB in Docker.
 
 ### Benchmark
 

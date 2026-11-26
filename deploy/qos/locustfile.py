@@ -17,12 +17,15 @@ QUESTIONS = json.loads(
 
 log = open(os.environ["QOS_REQUEST_LOG"], "w", newline="", encoding="utf-8")
 writer = csv.writer(log)
-writer.writerow(["finished_at", "seconds", "ok"])
+writer.writerow(["finished_at", "seconds", "ok", "status"])
 
 
 @events.request.add_listener
-def record(start_time, response_time, exception, **kwargs):
-    writer.writerow([f"{start_time + response_time / 1000:.3f}", f"{response_time / 1000:.3f}", int(exception is None)])
+def record(start_time, response_time, exception, response=None, **kwargs):
+    # The HTTP status, or 0 when there was none: the connection failed or the answer did not come in time.
+    status = getattr(response, "status_code", None) or 0
+    writer.writerow([f"{start_time + response_time / 1000:.3f}", f"{response_time / 1000:.3f}", int(exception is None),
+                     status])
 
 
 @events.quitting.add_listener
