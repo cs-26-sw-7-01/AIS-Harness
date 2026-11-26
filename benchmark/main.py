@@ -287,7 +287,7 @@ def question_record(
             "template_stored": report.template_stored,
             "template_not_stored_reason": report.template_not_stored_reason,
         },
-        "validation": {"enabled": config.validate, "retries": 0 if failed else report.validation_retries},
+        "validation": {"enabled": config.validate, "retries": 0 if failed else report.validation_retries, "errors": report.validation_errors},
         "sql": None if failed else report.sql,
         "answer": None if failed else report.answer,
         "origin": origin,
