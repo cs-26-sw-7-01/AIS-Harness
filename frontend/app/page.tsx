@@ -9,6 +9,8 @@ type MapData = {
   route: AISRoutePoint[];
 };
 
+type AnswerOrigin = "cached" | "generated";
+
 type UnknownRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): UnknownRecord | null {
@@ -111,8 +113,16 @@ function normalizeAnswer(value: unknown): string {
   return typeof answer === "string" ? answer : "";
 }
 
+function normalizeAnswerOrigin(value: unknown): AnswerOrigin | null {
+  const record = asRecord(value);
+  const nestedData = asRecord(record?.data);
+  const origin = (nestedData ?? record)?.origin;
+  return origin === "cached" || origin === "generated" ? origin : null;
+}
+
 export default function Home() {
   const [answer, setAnswer] = useState("");
+  const [answerOrigin, setAnswerOrigin] = useState<AnswerOrigin | null>(null);
   const [loading, setLoading] = useState(false);
   const [value, setValue] = useState("");
   const [mapData, setMapData] = useState<MapData>({
@@ -136,6 +146,7 @@ async function handleSubmit() {
   const prompt = value;
   setValue("");
   setAnswer("");
+  setAnswerOrigin(null);
   setLoading(true);
   if (textareaRef.current) textareaRef.current.style.height = "auto";
 
@@ -143,10 +154,12 @@ async function handleSubmit() {
     const result = await sendQuery(prompt);
     setMapData(normalizeMapData(result));
     setAnswer(normalizeAnswer(result));
+    setAnswerOrigin(normalizeAnswerOrigin(result));
     console.log("Query result:", result);
   } catch (error) {
     console.error("Error submitting query:", error);
     setAnswer("Something went wrong while running your query.");
+    setAnswerOrigin(null);
   } finally {
     setLoading(false);
   }
@@ -207,14 +220,23 @@ async function handleSubmit() {
             Ask about routes, anchoring, loitering, or vessel activity.
           </p>
           {(loading || answer) && (
-  <div className="mt-5 rounded-2xl border border-white/10 bg-neutral-900/60 px-4 py-3 text-sm leading-relaxed text-neutral-200">
-    {loading ? (
-      <span className="animate-pulse text-neutral-500">Thinking...</span>
-    ) : (
-      answer
-    )}
-  </div>
-)}
+            <div className="mt-5 rounded-2xl border border-white/10 bg-neutral-900/60 px-4 py-3 text-sm leading-relaxed text-neutral-200">
+              {loading ? (
+                <span className="animate-pulse text-neutral-500">Thinking...</span>
+              ) : (
+                <div className="space-y-2">
+                  {answerOrigin && (
+                    <div className="flex justify-end">
+                      <span className="rounded-full border border-[#55d6be]/25 bg-[#55d6be]/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#7aa7a2]">
+                        {answerOrigin === "cached" ? "Cached answer" : "Generated new answer"}
+                      </span>
+                    </div>
+                  )}
+                  <p>{answer}</p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

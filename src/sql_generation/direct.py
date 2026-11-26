@@ -301,8 +301,11 @@ Interpreting the question:
 
 Parameters: values that come from the question are placeholders, so the template can be reused
 for similar questions with other values. Supported extractors:
-- vessel_name_from_db: one known vessel name (ais_all.name)
-- ship_type_from_db: one known ship type (ais_all.ship_type)
+- vessel_name_from_db: one known vessel name (vessels.name)
+- ship_type_from_db: one known ship type (vessels.ship_type)
+- cargo_type_from_db: one known cargo type (vessels.cargo_type)
+- type_of_mobile_from_db: one known AIS transponder class (vessels.type_of_mobile)
+- position_fixing_device_from_db: one known device (vessels.position_fixing_device)
 - zone_name_from_db: one known zone name (zone.name)
 - mmsi: one nine-digit MMSI explicitly labeled in the question
 - callsign: one radio call sign explicitly labeled in the question, written in upper case
@@ -318,6 +321,8 @@ Placeholder rules:
   for an identifier, operator, keyword or LIMIT.
 - Every declared parameter must appear in the SQL, and every placeholder must be declared.
 - Use at most one parameter per extractor; keep any extra values of that kind as SQL literals.
+- Use the matching *_from_db extractor for name, ship_type, cargo_type, type_of_mobile,
+  position_fixing_device and zone values. These values must match the database catalog.
 - A number parameter must be compared directly with a column (=, <>, >, >=, <, <=).
 - A place must always be a zone_name_from_db parameter, never a fixed literal.
 - Set "value" to the value from this question. Dates use YYYY-MM-DD for a whole date,

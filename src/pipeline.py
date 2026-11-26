@@ -115,7 +115,7 @@ def generate_new_sql(question: str, embedding: list[float], config: PipelineConf
     if config.validate:
         with report.stage("validation"):
             validated = validate(draft_sql, question, template, corrected_question, regenerate)
-        report.sql, report.rows, report.validation_retries = validated.sql, validated.rows, validated.retries
+        report.sql, report.rows, report.validation_retries, report.validation_errors = validated.sql, validated.rows, validated.retries, validated.errors
         # After a retry, the template that produced the final SQL is the regenerated one.
         template, corrected_question = validated.template, validated.corrected_question
     else:

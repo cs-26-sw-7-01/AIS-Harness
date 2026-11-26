@@ -47,6 +47,7 @@ def test_a_new_question_is_generated_validated_and_stored(fakes):
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.error) == ("generated", None)
+    assert report.origin == "generated"
     assert (report.sql, report.rows, report.answer) == (SQL[PLAN], ROWS, ANSWER)
     assert (report.template_stored, report.template_not_stored_reason) == (True, None)
     assert fakes == [("Fixed?", PLAN)]
@@ -58,6 +59,7 @@ def test_direct_mode_uses_the_sql_generator_and_its_own_stage_names(fakes):
     report = pipeline.run_query(QUESTION, dataclasses.replace(CONFIG, sql_generation="direct"))
 
     assert (report.path, report.sql) == ("generated", SQL[DIRECT])
+    assert report.origin == "generated"
     assert fakes == [("Fixed directly?", DIRECT)]
     assert list(report.stage_ms) == ["embed_question", "sql_generation", "sql_resolve", "validation", "answer"]
 
@@ -119,6 +121,7 @@ def test_a_cached_template_is_reused_without_generating_or_validating(fakes, mon
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.sql, report.rows, report.answer) == ("cache_reuse", SQL[STORED], ROWS, ANSWER)
+    assert report.origin == "cached"
     assert resolved == [(STORED, True)]
     assert report.jev_hit and not report.template_stored and fakes == []
     assert list(report.stage_ms) == ["embed_question", "template_resolve", "db_query", "answer"]
@@ -137,6 +140,7 @@ def test_a_template_that_cannot_be_filled_in_falls_back_to_generating(fakes, mon
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.error, report.sql) == ("cache_fallback", None, SQL[PLAN])
+    assert report.origin == "cached"
     assert not report.jev_hit
     assert fakes == [("Fixed?", PLAN)]
     assert list(report.stage_ms) == ["embed_question", "template_resolve", "plan_generation", "plan_resolve",
@@ -153,6 +157,7 @@ def test_a_database_error_while_filling_in_a_cached_template_is_not_a_fallback(f
     report = pipeline.run_query(QUESTION, CONFIG)
 
     assert (report.path, report.error) == ("failed", "template_resolve: database unreachable")
+    assert report.origin is None
     assert "plan_generation" not in report.stage_ms
 
 

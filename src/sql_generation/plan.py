@@ -44,6 +44,9 @@ OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<
 EXTRACTOR_FIELDS = {
     "vessel_name_from_db": {"name"},
     "ship_type_from_db": {"ship_type"},
+    "cargo_type_from_db": {"cargo_type"},
+    "type_of_mobile_from_db": {"type_of_mobile"},
+    "position_fixing_device_from_db": {"position_fixing_device"},
     "zone_name_from_db": {"zone"},
     "mmsi": {"mmsi"},
     "callsign": {"callsign"},
@@ -100,8 +103,9 @@ FieldName = Annotated[str, AfterValidator(known_field)]
 Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte"]
 # How a parameter's value is found in a new question, see parameters.py.
 Extractor = Literal[
-    "vessel_name_from_db", "ship_type_from_db", "zone_name_from_db", "mmsi", "callsign", "imo",
-    "number", "explicit_date", "date_range_start", "date_range_end",
+    "vessel_name_from_db", "ship_type_from_db", "cargo_type_from_db", "type_of_mobile_from_db",
+    "position_fixing_device_from_db", "zone_name_from_db", "mmsi", "callsign", "imo", "number",
+    "explicit_date", "date_range_start", "date_range_end",
 ]
 
 # The LLM must not invent keys, so unknown ones are an error.
@@ -353,7 +357,7 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
     instruction = PLAN_INSTRUCTION
     if errors:
         instruction += (
-            "\n\nThe previous validation attempt failed with these errors. "
+            "\n\n IMPORTANT: The previous validation attempt failed with these errors. "
             "Generate a new plan that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_plan")
@@ -399,8 +403,11 @@ Use only the fields below. Never invent a field or write SQL.
 - Timestamp field: ts_raw
 
 Supported parameter extractors:
-- vessel_name_from_db: one known vessel name from ais_all.name
-- ship_type_from_db: one known ship type from ais_all.ship_type
+- vessel_name_from_db: one known vessel name from vessels.name
+- ship_type_from_db: one known ship type from vessels.ship_type
+- cargo_type_from_db: one known cargo type from vessels.cargo_type
+- type_of_mobile_from_db: one known AIS transponder class from vessels.type_of_mobile
+- position_fixing_device_from_db: one known device from vessels.position_fixing_device
 - zone_name_from_db: one known zone name from zone.name
 - mmsi: one nine-digit MMSI explicitly labeled in the question
 - callsign: one radio call sign explicitly labeled in the question, written in upper case
@@ -440,28 +447,26 @@ Rules:
   by one slot, keep the extra value(s) literal in this plan.
 - Every parameter must use exactly one supported extractor from the list above. Parameter
   names should describe the value, e.g. vessel_name, ship_type, mmsi, speed, or report_date.
-- Use vessel_name_from_db only for the name field, ship_type_from_db only for ship_type,
-  zone_name_from_db only for zone, mmsi only for the mmsi field, callsign only for the
-  callsign field, imo only for the imo field, number only for numeric comparison fields, and
-  date extractors only for ts_raw.
+- Use each *_from_db extractor only for its matching field; use zone_name_from_db only for
+  zone, mmsi only for mmsi, callsign only for callsign, imo only for imo, number only for
+  numeric comparison fields, and date extractors only for ts_raw.
 - A call sign or IMO number in a filter changes from question to question: use its callsign or
   imo parameter, not a literal filter value, unless the one-parameter-per-extractor rule
   requires a literal. Keep a requested IMO value that is not seven digits (e.g. "Unknown") as a
   literal filter value.
-- For other text fields, extract the requested value from natural language and use a literal
-  filter value. Never require the user to put values in quotation marks.
+- For nav_status, destination and eta filters, use literal values. Never require the user to put
+  values in quotation marks.
 - For a filter range such as "from DATE to DATE" or "between DATE and DATE", add two ts_raw
   filters and parameters using date_range_start and date_range_end respectively.
 - For a request with both a result count and a numeric comparison, keep the requested count in
-  "limit" and parameterize at most one comparison number. A ship type may be a literal or a
-  ship_type_from_db parameter, whichever is more reusable without creating extractor ambiguity.
+  "limit" and parameterize at most one comparison number.
 - Only parameterize a numeric comparison value when the question has exactly one such value.
   If it has multiple comparison values, keep those filter values literal so extraction cannot
   assign the wrong number to the wrong field.
 - Every declared parameter must be referenced by a filter, and every filter must contain exactly
   one of value or parameter.
 - Use the SQL field names above, not display labels from the CSV.
-- For ship types, preserve the user's requested category (e.g. "Cargo").
+- For ship types and database-backed categorical filters, preserve the user's requested value.
 - Use a zone filter for a named place such as Aalborg or Kattegat, with a zone_name_from_db
   parameter when making the zone reusable.
 - Use count=true only when the user asks how many matching position reports there are.
@@ -472,6 +477,12 @@ Rules:
 - If the question cannot be represented with these fields and operations, return a template
   with intent "unsupported request", no parameters, empty filters, all=false, no ordering,
   no limit, and count=false.
+- Determine whether the request is for one identified vessel, multiple vessels, a requested number of results, or report-level data. Do not infer an exact count from singular or plural wording alone.
+- For a request for one identified vessel's attributes, include an equality filter that identifies that vessel. If the user asks for descriptive attributes such as length, width, or ship type without requesting a specific time or report history, set limit to 1, even if they did not explicitly request a result count. This returns one representative combination of the selected attributes across that vessel's reports.
+- Do not use limit: 1 to narrow a query that matches multiple vessels. A requested number of vessels is not necessarily the same as a requested number of database rows.
+- For a vessel's value at a specific time, use the requested ts_raw filter and do not set order_by or limit; the query builder selects the newest report in that time period.
+- Preserve report-level results for requests for report counts, history, time series, or all matching reports. Do not apply the single-vessel attribute rule to those requests.
+- Set limit to the requested number when the user explicitly asks for a number of results. limit applies to database rows, which may be AIS reports rather than distinct vessels; do not imply that it guarantees a requested number of distinct vessels.
 
 Examples:
 Question: "show me cargo ships"
