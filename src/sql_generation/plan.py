@@ -353,7 +353,7 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
     instruction = PLAN_INSTRUCTION
     if errors:
         instruction += (
-            "\n\nThe previous validation attempt failed with these errors. "
+            "\n\n IMPORTANT: The previous validation attempt failed with these errors. "
             "Generate a new plan that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_plan")
@@ -472,6 +472,12 @@ Rules:
 - If the question cannot be represented with these fields and operations, return a template
   with intent "unsupported request", no parameters, empty filters, all=false, no ordering,
   no limit, and count=false.
+- Determine whether the request is for one identified vessel, multiple vessels, a requested number of results, or report-level data. Do not infer an exact count from singular or plural wording alone.
+- For a request for one identified vessel's attributes, include an equality filter that identifies that vessel. If the user asks for descriptive attributes such as length, width, or ship type without requesting a specific time or report history, set limit to 1, even if they did not explicitly request a result count. This returns one representative combination of the selected attributes across that vessel's reports.
+- Do not use limit: 1 to narrow a query that matches multiple vessels. A requested number of vessels is not necessarily the same as a requested number of database rows.
+- For a vessel's value at a specific time, use the requested ts_raw filter and do not set order_by or limit; the query builder selects the newest report in that time period.
+- Preserve report-level results for requests for report counts, history, time series, or all matching reports. Do not apply the single-vessel attribute rule to those requests.
+- Set limit to the requested number when the user explicitly asks for a number of results. limit applies to database rows, which may be AIS reports rather than distinct vessels; do not imply that it guarantees a requested number of distinct vessels.
 
 Examples:
 Question: "show me cargo ships"

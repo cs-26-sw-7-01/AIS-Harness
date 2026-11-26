@@ -42,6 +42,7 @@ class QueryReport:
     template_stored: bool = False
     template_not_stored_reason: str | None = None
     validation_retries: int = 0
+    validation_errors: list[str] = field(default_factory=list)
 
     # Where the time went. `stage_ms` is the total per stage name, `spans` lists the stages
     # in the order they ran: {stage, ms}.
