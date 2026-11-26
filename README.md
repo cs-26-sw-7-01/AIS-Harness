@@ -165,9 +165,16 @@ team's servers (`deploy/k8s/local.yaml`), and `ingest` fills the database with A
 ```
 ollama pull hf.co/CompendiumLabs/bge-small-en-v1.5-gguf:F16   # the embedding model
 uv run deploy/cluster.py up --local                    # add --ollama gemma3:1b for a local LLM as well
-uv run deploy/cluster.py ingest                        # 2026-09-08 to 2026-09-14, 00:00-01:00 of each day
+uv run deploy/cluster.py ingest                        # the newest 3 days with data, 00:00-01:00 of each day
+uv run deploy/cluster.py ingest --last 7               # the newest 7 days with data
+uv run deploy/cluster.py ingest --from 2026-09-08 --to 2026-09-14   # those days and every day between them
 uv run deploy/cluster.py ingest 2026-09-10 --hours 6   # more of one day; 24 is all of it
 ```
+
+The newest days are the newest the Danish Maritime Authority has published, which is a few days
+before today. Production's database holds 2026-09-08 to 2026-09-14: the app's description of the
+data for the LLM (`TABLE_METADATA` in `src/core/db.py`) names those days, and the benchmark asks
+about them, so load them with `--from` and `--to` to get the same answers as production.
 
 | | With `--local` |
 |---|---|
@@ -179,15 +186,16 @@ uv run deploy/cluster.py ingest 2026-09-10 --hours 6   # more of one day; 24 is 
 `ingest` runs `deploy/local/ingest.py` in the cluster as a Job and shows its output:
 
 1. **Download:** each day's zip from the [Danish Maritime Authority](http://aisdata.ais.dk) is
-   unzipped while it streams, and only the hours asked for are read.
+   unzipped while it streams, and only the hours asked for are read. Every day is checked first,
+   so a day that is not published yet stops the ingestion before anything changes.
 2. **Load:** the vessel reports (Class A and B) go into the day's table, `aisdk-<day>`, with the
    production tables' indexes and day bound. A day loaded again is replaced.
 3. **Views:** `ais_all` and `vessels` are rebuilt over every loaded day, and `zone` is loaded from
    [GeoNames](https://www.geonames.org): every place in Denmark, as in production.
 4. **Restart:** the backend copies restart, since they read the vessel and zone names once.
 
-An hour of a day is about 700,000 reports and 250 MB, and loads in about 8 s; the default week
-takes about 2 minutes and 1.7 GB of disk. The data survives `up` and goes with `down`. To look at
+An hour of a day is about 700,000 reports and 250 MB, and loads in about 8 s; a week takes about
+2 minutes and 1.7 GB of disk. The data survives `up` and goes with `down`. To look at
 it: `kubectl --context kind-sw7 exec -it postgres-0 -- psql -U ais`.
 
 ## How a question is answered

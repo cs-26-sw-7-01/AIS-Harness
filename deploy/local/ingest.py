@@ -1,7 +1,13 @@
 """Loads AIS data into the local database. `uv run deploy/cluster.py ingest` runs it in the cluster:
 
-    python -m deploy.local.ingest                     2026-09-08 to 2026-09-14, the first hour of each
-    python -m deploy.local.ingest 2026-09-10 --hours 24
+    python -m deploy.local.ingest                                    the newest 3 days, the first hour of each
+    python -m deploy.local.ingest --last 7                           the newest 7 days
+    python -m deploy.local.ingest --from 2026-09-08 --to 2026-09-14  those days and every day between them
+    python -m deploy.local.ingest 2026-09-10 --hours 24              one day, all of it
+
+The newest days are the newest the Danish Maritime Authority has published, which is a few days
+before today. 2026-09-08 to 2026-09-14 are the days in production's database, which the app's
+description of the data names (TABLE_METADATA in src/core/db.py) and the benchmark asks about.
 
 For each day it streams aisdk-<day>.zip from the Danish Maritime Authority and keeps the vessel
 reports (Class A and B) of the day's first --hours hours. The file is decompressed while it
@@ -28,8 +34,7 @@ from psycopg import sql
 
 AIS_URL = "http://aisdata.ais.dk/aisdk-{day}.zip"
 ZONES_URL = "https://download.geonames.org/export/dump/DK.zip"
-# The days the app's data covers (TABLE_METADATA in src/core/db.py).
-WEEK = [date(2026, 9, 8) + timedelta(days=n) for n in range(7)]
+NEWEST_DAYS = 3  # how many days to load when no days are given
 
 # CSV column -> table column. "Data source type" is left out, as in production.
 COLUMNS = {
@@ -48,10 +53,16 @@ TYPES.update(ts_raw="timestamp", mmsi="bigint")
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("days", nargs="*", type=date.fromisoformat, default=WEEK,
-                        help="days to load, such as 2026-09-14 (default: 2026-09-08 to 2026-09-14)")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("days", nargs="*", type=date.fromisoformat, default=[], help="days to load, such as 2026-09-14")
+    which.add_argument("--from", dest="start", type=date.fromisoformat, metavar="DAY",
+                       help="the first day of a range, given with --to")
+    which.add_argument("--last", type=int, metavar="N", help=f"the newest N days with data (default: {NEWEST_DAYS})")
+    parser.add_argument("--to", dest="end", type=date.fromisoformat, metavar="DAY", help="the last day of the range")
     parser.add_argument("--hours", type=int, default=1, help="the first N hours of each day; 24 is the whole day")
     args = parser.parse_args()
+    check_days(parser, args)
+    days = days_to_load(args)
 
     with psycopg.connect(host=os.environ["DB_HOST"], port=os.environ["DB_PORT"], dbname=os.environ["DB_NAME"],
                          user=os.environ["DB_USER"], password=os.environ["DB_PASSWORD"], autocommit=True) as db:
@@ -60,7 +71,7 @@ def main() -> None:
         db.execute("DROP MATERIALIZED VIEW IF EXISTS vessels")
         db.execute("DROP VIEW IF EXISTS ais_all")
         try:
-            for day in args.days:
+            for day in days:
                 load_day(db, day, args.hours)
         finally:
             # Also after a failure: the day that failed keeps its old table, so the app keeps working.
@@ -68,6 +79,53 @@ def main() -> None:
                 create_vessels(db)
         load_zones(db)
     print("Done.", flush=True)
+
+
+# ---- Which days ----
+
+def check_days(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """What argparse cannot check itself. deploy/cluster.py checks the same, before the Job starts."""
+    if (args.start is None) != (args.end is None):
+        parser.error("--from and --to go together")
+    if args.start and args.end < args.start:
+        parser.error("--to is before --from")
+    if args.last is not None and args.last < 1:
+        parser.error("--last needs 1 or more")
+
+
+def days_to_load(args: argparse.Namespace) -> list[date]:
+    """The days given, every day from --from to --to, or else the newest --last days with data.
+    All are checked first, so that a missing day stops the ingestion before anything changes."""
+    if args.days:
+        days = args.days
+    elif args.start:
+        days = [args.start + timedelta(days=n) for n in range((args.end - args.start).days + 1)]
+    else:
+        newest = newest_day()
+        days = [newest - timedelta(days=n) for n in reversed(range(args.last or NEWEST_DAYS))]
+    missing = [str(day) for day in days if not published(day)]
+    if missing:
+        raise SystemExit(f"The Danish Maritime Authority has no file for {', '.join(missing)} (yet).")
+    return days
+
+
+def newest_day() -> date:
+    """The newest day the Danish Maritime Authority has published. It publishes each day a few days later."""
+    day = date.today()
+    for _ in range(30):
+        if published(day):
+            print(f"The newest day with data is {day}.", flush=True)
+            return day
+        day -= timedelta(days=1)
+    raise SystemExit("The Danish Maritime Authority has published none of the last 30 days.")
+
+
+def published(day: date) -> bool:
+    response = httpx.head(AIS_URL.format(day=day), timeout=60, follow_redirects=True)
+    if response.status_code == 404:
+        return False
+    response.raise_for_status()
+    return True
 
 
 # ---- AIS reports ----

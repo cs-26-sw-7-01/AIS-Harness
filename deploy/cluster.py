@@ -3,7 +3,8 @@
     uv run deploy/cluster.py up                      build the images, create the cluster, deploy
     uv run deploy/cluster.py up --ollama gemma3:1b   the same, with this computer's Ollama as the LLM
     uv run deploy/cluster.py up --local              the same, with the database and Qdrant in the cluster
-    uv run deploy/cluster.py ingest                  load AIS data into the cluster's database
+    uv run deploy/cluster.py ingest                  load the newest 3 days of AIS data into the cluster's database
+    uv run deploy/cluster.py ingest --last 7         the same, with the newest 7 days (or --from DAY --to DAY)
     uv run deploy/cluster.py ui                      open Headlamp, a web UI for the cluster
     uv run deploy/cluster.py status                  the copies, and the node each one runs on
     uv run deploy/cluster.py down                    delete the cluster, and the data in it
@@ -26,6 +27,7 @@ import sys
 import time
 import urllib.request
 import webbrowser
+from datetime import date
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -50,18 +52,27 @@ def main() -> None:
     up_command.add_argument("--local", action="store_true",
                             help="run the database, Qdrant and the embedding service in the cluster too")
     ingest_command = commands.add_parser("ingest", help="load AIS data into the cluster's database (after up --local)")
-    ingest_command.add_argument("days", nargs="*", help="days such as 2026-09-14 (default: 2026-09-08 to 2026-09-14)")
+    which_days = ingest_command.add_mutually_exclusive_group()
+    which_days.add_argument("days", nargs="*", type=date.fromisoformat, default=[], help="days such as 2026-09-14")
+    which_days.add_argument("--from", dest="start", type=date.fromisoformat, metavar="DAY",
+                            help="the first day of a range, given with --to")
+    which_days.add_argument("--last", type=int, metavar="N", help="the newest N days with data (default: 3)")
+    ingest_command.add_argument("--to", dest="end", type=date.fromisoformat, metavar="DAY",
+                                help="the last day of the range")
     ingest_command.add_argument("--hours", type=int, help="the first N hours of each day (default: 1; 24 is all)")
     commands.add_parser("ui", help="open Headlamp, a web UI for the cluster, until Ctrl+C")
     commands.add_parser("status", help="the copies, and the node each one runs on")
     commands.add_parser("down", help="delete the cluster, and the data in it")
     args = parser.parse_args()
+    if args.command == "ingest":
+        check_days(ingest_command, args)
 
+    check_tools()
     check_docker()
     if args.command == "up":
         up(args.ollama, args.local)
     elif args.command == "ingest":
-        ingest(args.days, args.hours)
+        ingest(args)
     elif args.command == "ui":
         ui()
     elif args.command == "status":
@@ -136,11 +147,25 @@ def local_database_has_data() -> bool:
     return found.strip() == "t"
 
 
-def ingest(days: list[str], hours: int | None) -> None:
-    """Runs deploy/local/ingest.py in the cluster as the Job "ingest", and shows its output."""
+def check_days(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """What argparse cannot check itself, as deploy/local/ingest.py checks it, but before the Job starts."""
+    if (args.start is None) != (args.end is None):
+        parser.error("--from and --to go together")
+    if args.start and args.end < args.start:
+        parser.error("--to is before --from")
+    if args.last is not None and args.last < 1:
+        parser.error("--last needs 1 or more")
+
+
+def ingest(args: argparse.Namespace) -> None:
+    """Runs deploy/local/ingest.py in the cluster as the Job "ingest", with the same options, and
+    shows its output."""
     if not cluster_exists() or not kubectl("get", "statefulset/postgres", "--ignore-not-found", capture=True):
         sys.exit("There is no local database yet: run `uv run deploy/cluster.py up --local` first.")
-    command = ["python", "-m", "deploy.local.ingest", *days] + (["--hours", str(hours)] if hours is not None else [])
+    command = ["python", "-m", "deploy.local.ingest", *map(str, args.days)]
+    for option, value in (("--from", args.start), ("--to", args.end), ("--last", args.last), ("--hours", args.hours)):
+        if value is not None:
+            command += [option, str(value)]
     job = {
         "apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "ingest"},
         "spec": {"backoffLimit": 0, "template": {"spec": {"restartPolicy": "Never", "containers": [{
@@ -267,6 +292,14 @@ def check_ollama_model(model: str) -> None:
         sys.exit("Ollama is not running on this computer. Start it, then try again.")
     if model not in models and f"{model}:latest" not in models:
         sys.exit(f"Ollama does not have {model} yet: run `ollama pull {model}` first.")
+
+
+def check_tools() -> None:
+    # First, as `up` would otherwise build the images before it finds one missing.
+    missing = [tool for tool in ("kind", "kubectl") if shutil.which(tool) is None]
+    if missing:
+        sys.exit(f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not installed "
+                 f"(on macOS: `brew install {' '.join(missing)}`).")
 
 
 def check_docker() -> None:
