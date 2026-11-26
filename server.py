@@ -1,4 +1,4 @@
-"""The HTTP server: POST /query with {"prompt": ...}, answered with {"vessels": ..., "answer": ...}.
+"""The HTTP server: POST /query with {"prompt": ...}, answered with vessels, answer and origin.
 
 Run it with:  uvicorn server:app
 """
@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from benchmark.report import AnswerOrigin
 from src.caching.cache import ensure_collection
 from src.core.config import load_config
 from src.pipeline import run_query
@@ -58,6 +59,7 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     vessels: list[dict]
     answer: str
+    origin: AnswerOrigin
 
 
 @app.post("/query")
@@ -70,8 +72,11 @@ def query(request: QueryRequest) -> QueryResponse:
         if report.error:
             logger.error("Query failed: %s", report.error)
             raise HTTPException(status_code=500, detail=report.error)
-        logger.info("Question: %s | Answer: %s", request.prompt, report.answer)
-        return QueryResponse(vessels=report.rows, answer=report.answer)
+        origin = report.origin
+        if origin is None:
+            raise HTTPException(status_code=500, detail=f"Query completed with unknown pipeline path: {report.path}")
+        logger.info("Question: %s | Answer origin: %s | Answer: %s", request.prompt, origin, report.answer)
+        return QueryResponse(vessels=report.rows, answer=report.answer, origin=origin)
     finally:
         request_id_context.reset(token)
 

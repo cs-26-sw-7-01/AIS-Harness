@@ -108,9 +108,11 @@ curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
      -d '{"prompt": "what is the call sign of the vessel with IMO 9380673"}'
 ```
 
-The response is `{"vessels": [<rows>], "answer": "<text answer>"}`. A pipeline failure gives
-status 500 with the failing stage and the error in `detail`. FastAPI serves the API
-description at `/docs`.
+The response includes the matching vessel rows, a text answer, and its origin:
+`{"vessels": [<rows>], "answer": "<text answer>", "origin": "cached" | "generated"}`.
+`cached` means a stored query template was reused; `generated` means a new query was generated,
+including when a cached template could not be used. A pipeline failure gives status 500 with the
+failing stage and the error in `detail`. FastAPI serves the API description at `/docs`.
 
 ## Run the frontend
 
@@ -316,9 +318,9 @@ To add a new setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
 ## Benchmark
 
 The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
-rows) through the pipeline for one or more ablations. It has two steps: `benchmark/main.py`
-runs the pipeline and writes result files, and the scripts in `benchmark/analysis/` read those
-files and do all the statistics and charts.
+rows and answer origins) through the pipeline for one or more ablations. It has two
+steps: `benchmark/main.py` runs the pipeline and writes result files, and the scripts in
+`benchmark/analysis/` read those files and do all the statistics and charts.
 
 ```
 uv run -m benchmark.main                         # 1. run what [benchmark] in config.toml says
@@ -340,9 +342,13 @@ and Jev APIs for every question; use `limit` for a cheap first try.
 - **One run:** Qdrant is emptied, then the golden questions run in file order. The run file
   is saved after every question (written to a temporary file and then renamed), so a crash
   loses at most one question and never leaves a half-written file.
-- **Scoring:** a question passes when its returned rows exactly equal `expected_data` in the
-  golden set: same columns, values and row order. Errors count as failures. The benchmark
-  records pass/fail in the run file, and the analysis reads it from there.
+- **Scoring:** a question passes when its returned rows exactly equal `expected_data`. An
+  ablation can also check the answer origin against `expected_origin` in the golden set by
+  setting `origin = true` (false by default). For q001-q100, expected origins reflect the
+  complete cold run `2026-11-16_12-43-44` in file order, which had 53 cache reuses. The newer
+  q101-q110 questions were not covered by a complete historical run, so their expected origins
+  are `null` and are not compared. The configured `full` and `no_validation` ablations enable
+  this check. Actual and expected origins are recorded in each run file either way.
 
 Time-specific golden questions use minute precision (`HH:MM`). Their expected rows come from
 the newest report for the requested vessel in that minute.

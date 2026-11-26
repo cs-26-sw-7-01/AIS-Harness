@@ -1,19 +1,33 @@
 """The HTTP endpoint, with the pipeline and Qdrant replaced by fakes."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 import server
 from benchmark.report import QueryReport
 
 
-def test_query_endpoint_returns_rows_and_answer(monkeypatch):
-    report = QueryReport(question="q", rows=[{"mmsi": 1}], answer="Found 1 matching result: MMSI: 1.")
+@pytest.mark.parametrize(
+    ("path", "origin"),
+    [("cache_reuse", "cached"), ("generated", "generated"), ("cache_fallback", "generated")],
+)
+def test_query_endpoint_returns_rows_answer_and_origin(monkeypatch, path, origin):
+    report = QueryReport(
+        question="q",
+        path=path,
+        rows=[{"mmsi": 1}],
+        answer="Found 1 matching result: MMSI: 1.",
+    )
     monkeypatch.setattr(server, "run_query", lambda prompt, config: report)
 
     response = TestClient(server.app).post("/query", json={"prompt": "what is the mmsi"})
 
     assert response.status_code == 200
-    assert response.json() == {"vessels": [{"mmsi": 1}], "answer": "Found 1 matching result: MMSI: 1."}
+    assert response.json() == {
+        "vessels": [{"mmsi": 1}],
+        "answer": "Found 1 matching result: MMSI: 1.",
+        "origin": origin,
+    }
 
 
 def test_query_endpoint_reports_a_pipeline_error_as_500(monkeypatch):
