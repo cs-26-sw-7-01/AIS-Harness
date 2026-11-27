@@ -301,6 +301,7 @@ config loads.
   | `jev_min_confidence` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
   | `validate` | Run LLM validation on newly generated SQL |
   | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
+  | `cache` | Enable stored-template lookup and storage through Qdrant and Jev |
 
 - `[benchmark]`: what `uv run -m benchmark.main` runs.
 

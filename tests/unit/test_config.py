@@ -15,6 +15,7 @@ jev_timeout_secs = 30
 jev_min_confidence = 0.85
 validate = true
 sql_generation = "plan"
+cache = true
 
 [benchmark]
 ablations = ["full", "no_validation"]
@@ -33,11 +34,11 @@ def test_the_real_config_file_loads_with_the_server_defaults():
 
     assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
     assert (pipeline.jev_template_detail, pipeline.jev_min_confidence) == ("full", 0.85)
-    assert config.ablations["full"].pipeline == pipeline
-    assert config.ablations["full"].origin and config.ablations["no_validation"].origin
-    assert len(config.ablations) == 7
-    assert config.ablations["direct_validation_jev_full"].pipeline.sql_generation == "direct"
-    assert config.benchmark.ablations
+    assert pipeline.cache is True
+    assert config.ablations["cache"].pipeline == pipeline
+    assert config.ablations["no_cache"].pipeline.cache is False
+    assert len(config.ablations) == 2
+    assert config.benchmark.ablations == ["cache", "no_cache"]
 
 
 def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
@@ -48,6 +49,7 @@ def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
     assert full.repeats == 1
     assert full.origin is False
     assert no_validation.pipeline.validate is False
+    assert no_validation.pipeline.cache is True
     assert no_validation.pipeline.candidate_limit == 10
     assert no_validation.repeats == 3
 
@@ -73,6 +75,7 @@ def test_origin_scoring_can_be_enabled_for_an_ablation():
     ("jev_min_confidence = 0.85", "jev_min_confidence = 1.1"),       # out of range
     ('jev_template_detail = "select_only"', 'jev_template_detail = "everything"'),
     ('sql_generation = "plan"', 'sql_generation = "magic"'),
+    ("cache = true", ""),                                           # missing key
     ("validate = true\n", ""),                                       # missing key
     ("validate = true\n", "validate = true\nmax_answer_data_chars = 4000\n"),  # removed key
     ("validate = false", "validat = false"),                         # misspelled key in an ablation
