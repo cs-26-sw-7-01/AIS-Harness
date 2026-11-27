@@ -36,6 +36,7 @@ class PipelineConfig:
     jev_min_confidence: Annotated[float, Field(ge=0, le=1)]
     validate: bool
     sql_generation: Literal["plan", "direct"]
+    cache: bool
 
 
 @dataclass(config=STRICT)
