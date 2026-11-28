@@ -408,8 +408,12 @@ different golden set.
 **`mean_runs.py`** gives, for every ablation, the mean, standard deviation, minimum and
 maximum over its runs, and writes `runs_mean.txt` and `runs_mean.json`.
 
-**`plot_run.py`** writes `stats.txt` and charts of where the time went in one run, next to
-its run file.
+**`plot_run.py`** writes `stats.txt` and charts of where the time went and how reported token
+usage changes across questions in one run, next to its run file. The
+`token_usage_per_question.png` chart includes LLM and Jev input/output counts and a linear
+trend. Questions without complete token counts are omitted from the trend, and the chart notes
+its coverage. Since questions are a fixed benchmark snapshot in run order, the trend is
+descriptive and should not be read as generalization beyond that sample.
 
 ## Dependencies
 

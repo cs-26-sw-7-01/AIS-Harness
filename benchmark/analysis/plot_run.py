@@ -11,6 +11,7 @@ Writes next to the results file:
     stage_times.png            p50 and p95 per pipeline stage
     paths.png                  time and accuracy for cache reuse vs. newly generated SQL
     llm_calls.png              p50 and p95 per kind of LLM call
+    token_usage_per_question.png total LLM + Jev tokens per question in run order
     <y>_per_<x>.png            the free scatter plot, see X_FIELD / Y_FIELD
 """
 
@@ -21,6 +22,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Patch
+
+from plot_tokens import plot_token_usage
 
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 
@@ -82,7 +85,7 @@ STAGE_WORK_GROUPS = {
     "Parameter resolution": {"plan_resolve", "sql_resolve", "template_resolve"},
 }
 WORK_ORDER = ["Embedding + Qdrant", "Jev", "LLM: plan generation", "Parameter resolution",
-              "LLM: validation", "DB queries", "LLM: answer"]
+              "LLM: validation", "LLM: parameter extraction", "DB queries"]
 PATH_LABELS = {
     "cache_reuse": "Cache reuse",
     "cache_fallback": "Cache fallback",
@@ -488,6 +491,7 @@ def main():
     if llm:
         plot_llm_calls(llm, config, run_dir / "llm_calls.png")
     plot_scatter(questions, config, run_dir)
+    plot_token_usage(questions, run_dir / "token_usage_per_question.png")
 
 
 if __name__ == "__main__":
