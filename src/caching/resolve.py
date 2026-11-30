@@ -8,8 +8,7 @@ There are two modes:
 - generated (cached=False): the template was just written by the LLM for this question,
   so its parameters carry the values the LLM read. They are checked and normalised here,
   without another LLM call.
-- cached (cached=True): the template comes from Qdrant and its stored values belong to an
-  older question, so they are ignored. Values are extracted from this question
+- cached (cached=True): the template comes from Qdrant. Values are extracted from this question
   (parameters.py), and slots that extraction cannot fill (NotFound or Ambiguous) get one
   shared LLM call (fill_missing.py).
 
@@ -29,14 +28,18 @@ from src.sql_generation.plan import PlanError
 
 
 def resolve_parameters(question: str, template, cached: bool) -> str:
-    """The final SQL for `question`, with every parameter of `template` filled in."""
+    """Validate or extract each parameter, then render the template as SQL.
+
+    Generated templates use their supplied values, checked against the question and database.
+    Cached templates ignore old values and extract new ones; only missing or ambiguous cached
+    values may be sent together to the LLM fallback.
+    """
     template.check()
 
-    values = {}
-    unresolved = []
+    values: dict[str, Any] = {}
+    unresolved: list[Unresolved] = []
     for parameter in template.parameters:
-
-        # For new SQL generation
+        # Validate the LLM's value for a newly generated template.
         if not cached and parameter.value is not None:
             value = check_value(parameter.extractor, parameter.value)
             if parameter.extractor in {"mmsi", "callsign", "imo"} and not value_is_in_question(question, value):
@@ -49,9 +52,10 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
                     raise PlanError(f"'{parameter.name}' is not a known value mentioned in the question")
                 value = matches[0]
             values[parameter.name] = value
+            continue
 
-        # For when the template is cached 
-        elif parameter.extractor in DATABASE_EXTRACTORS: 
+        # Resolve database-backed values from the question; ambiguity is fillable only for cache.
+        if parameter.extractor in DATABASE_EXTRACTORS:
             candidates = parameters.database_candidates(question, parameter.extractor)
             if not candidates:
                 raise NotFound(f"no known database value for '{parameter.name}'")
@@ -63,43 +67,49 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
                 raise ExtractionError("too many parameter candidates for compact extraction")
             else:
                 unresolved.append(Unresolved(parameter.name, parameter.extractor, candidates))
-        else:
-            try:
-                values[parameter.name] = check_value(parameter.extractor, extract_value(question, template, parameter))
-            except (NotFound, Ambiguous):
-                # Only a missing or doubled value may ask the LLM. A broken value
-                # (time 25:00, "slower than" for a "faster than" template) must not be repaired.
-                if not cached:
-                    raise
-                unresolved.append(Unresolved(parameter.name, parameter.extractor, []))
+            continue
 
-    # Zones the LLM wrote (fixed literals, or values it supplied while generating) must exist
-    # and be the zone the question names. Extracted zones come from the database already.
+        # Extract other values from the question; only cached templates can use the LLM fallback.
+        try:
+            values[parameter.name] = check_value(
+                parameter.extractor, extract_value(question, template, parameter)
+            )
+        except (NotFound, Ambiguous):
+            # Invalid values must fail; only absent or ambiguous values may use the fallback.
+            if not cached:
+                raise
+            unresolved.append(Unresolved(parameter.name, parameter.extractor, []))
+
+    # Validate fixed zones and normalize their spelling; extracted cached zones are already canonical.
     canonical_zones = {zone: check_zone(question, zone) for zone in template.literal_zone_names()}
     if not cached:
         for parameter in template.parameters:
             if parameter.extractor == "zone_name_from_db" and parameter.value is not None:
                 values[parameter.name] = check_zone(question, values[parameter.name])
 
+    # Resolve all remaining cached slots in one LLM call.
     if unresolved:
         values.update(fill_missing(question, template.reusable_template(), values, unresolved))
 
+    # Identifiers must refer to an existing vessel before SQL is rendered.
     for parameter in template.parameters:
         if parameter.extractor in {"mmsi", "callsign", "imo"}:
             if not db.vessel_identifier_exists(parameter.extractor, values[parameter.name]):
                 raise NotFound(f"unknown vessel {parameter.extractor}")
 
+    # Check cross-parameter constraints, then render the final SQL.
     check_date_range(template, values)
     return template.to_sql(values, canonical_zones)
 
 
 def value_is_in_question(question: str, value: Any) -> bool:
+    """Whether the value appears as a complete phrase in the question."""
     tokens = parameters.words(question)
     return bool(parameters.find_phrase(tokens, parameters.words(str(value))))
 
 
 def extract_value(question: str, template, parameter) -> Any:
-    """The value for a slot that is not in the database (an MMSI, a number, a date)."""
+    """Extract a non-database value and ensure numeric comparisons match the template."""
     match parameter.extractor:
         case "mmsi":
             return parameters.extract_mmsi(question)
@@ -124,10 +134,10 @@ def extract_value(question: str, template, parameter) -> Any:
 
 
 def check_value(extractor: str, value: Any) -> Any:
-    """A value the LLM supplied must look like what its extractor would have produced.
+    """Validate and normalize a value supplied by the LLM.
 
-    Returns it in database spelling. The LLM sometimes writes a number as text
-    ("245319000"), which is accepted and converted.
+    Values are returned in the form expected by SQL generation: numeric strings become numbers,
+    and identifiers and dates are validated and normalized.
     """
     match extractor:
         case "mmsi":
@@ -168,10 +178,10 @@ def check_value(extractor: str, value: Any) -> Any:
 
 
 def check_zone(question: str, value: Any) -> str:
-    """A zone the LLM wrote must exist in the database and be the zone the question names.
+    """Require a proposed zone to exist and uniquely match a zone named in the question.
 
     Without this check a misread zone name would silently return rows for another place.
-    Returns the zone's name as the database spells it.
+    Return the zone's canonical database spelling.
     """
     if not isinstance(value, str):
         raise PlanError("zone filters need a text value")
@@ -183,7 +193,7 @@ def check_zone(question: str, value: Any) -> str:
 
 
 def check_date_range(template, values: dict[str, Any]) -> None:
-    """The start of a date range must not come after its end, whoever supplied the values."""
+    """Reject a date range whose resolved start is later than its resolved end."""
     moments = {}
     for parameter in template.parameters:
         if parameter.extractor in ("date_range_start", "date_range_end"):
