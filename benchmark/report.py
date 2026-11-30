@@ -15,13 +15,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal
 
-AnswerOrigin = Literal["cached", "generated"]
+AnswerOrigin = Literal["cached", "generated", "unanswerable"]
 
 
 @dataclass
 class QueryReport:
     question: str
-    # Which way the question went: "cache_reuse", "cache_fallback", "generated" or "failed".
+    # Which way the question went: "cache_reuse", "cache_fallback", "generated",
+    # "unanswerable" (no trustworthy answer for this question) or "failed".
     path: str = "failed"
     sql: str = ""
     rows: list[dict] = field(default_factory=list)
@@ -62,8 +63,8 @@ class QueryReport:
         """The answer's pipeline origin, or None when the pipeline failed."""
         if self.path in {"cache_reuse", "cache_fallback"}:
             return "cached"
-        if self.path == "generated":
-            return "generated"
+        if self.path in {"generated", "unanswerable"}:
+            return self.path
         return None
 
     @contextmanager
