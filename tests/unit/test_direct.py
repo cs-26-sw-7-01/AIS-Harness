@@ -135,7 +135,5 @@ def test_reusable_template_drops_values_and_describes_selection():
     assert reusable.parameters[0].value is None
     assert "RODSAND" not in reusable.model_dump_json()
     assert sql_template.parameters[0].value == "RODSAND"
-    assert reusable.describe_for_jev("select_only") == "Select name, mmsi"
-    assert reusable.describe_for_jev("full") == \
+    assert reusable.describe_for_jev() == \
         "SQL: SELECT name, mmsi FROM ais_all WHERE name = {{vessel}}; parameters: [{{vessel}}: vessel_name_from_db]"
-    assert template("not sql at all").describe_for_jev("select_only") == "Select unknown"

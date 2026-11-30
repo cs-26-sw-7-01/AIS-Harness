@@ -10,7 +10,6 @@ address = "0.0.0.0:8080"
 qdrant_collection = "test"
 similarity_threshold = 0.65
 candidate_limit = 10
-jev_template_detail = "select_only"
 jev_timeout_secs = 30
 jev_min_confidence = 0.85
 validate = true
@@ -33,7 +32,7 @@ def test_the_real_config_file_loads_with_the_server_defaults():
     pipeline = config.pipeline
 
     assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
-    assert (pipeline.jev_template_detail, pipeline.jev_min_confidence) == ("full", 0.85)
+    assert pipeline.jev_min_confidence == 0.85
     assert pipeline.cache is True
     assert config.ablations["cache"].pipeline == pipeline
     assert config.ablations["no_cache"].pipeline.cache is False
@@ -73,7 +72,6 @@ def test_origin_scoring_can_be_enabled_for_an_ablation():
     ("similarity_threshold = 0.65", "similarity_threshold = 1.5"),   # out of range
     ("candidate_limit = 10", "candidate_limit = 0"),                 # out of range
     ("jev_min_confidence = 0.85", "jev_min_confidence = 1.1"),       # out of range
-    ('jev_template_detail = "select_only"', 'jev_template_detail = "everything"'),
     ('sql_generation = "plan"', 'sql_generation = "magic"'),
     ("cache = true", ""),                                           # missing key
     ("validate = true\n", ""),                                       # missing key
@@ -91,6 +89,11 @@ def test_a_bad_config_is_rejected(old, new):
     assert old in BASE
     with pytest.raises(ValueError):
         parse_config(BASE.replace(old, new))
+
+
+def test_removed_jev_template_detail_config_is_rejected():
+    with pytest.raises(ValueError):
+        parse_config(BASE.replace("candidate_limit = 10", 'candidate_limit = 10\njev_template_detail = "full"'))
 
 
 def test_an_ablation_name_must_be_usable_as_a_directory_name():

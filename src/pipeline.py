@@ -1,8 +1,8 @@
 """The query pipeline: from a question to SQL, rows and a short text answer.
 
-    1. embed the question
-    2. look for a stored query template that fits it (Qdrant, then Jev)
-    3. reuse that template, or have the LLM write a new one
+    1. embed the question and look up similar templates in Qdrant
+    2. ask Jev which template fits, if any
+    3. reuse the selected template, or have the LLM write a new one
     4. write the short text answer from the rows
 
 A template is a query plan (plan.py) or SQL with placeholders (direct.py), depending on
@@ -16,9 +16,10 @@ import time
 from collections.abc import Sequence
 
 from utils.answer import format_answer
-from src.caching.cache import embed, select_cached_template, store_template
+from src.caching.cache import embed, find_cached_templates, store_template
 from src.core.config import PipelineConfig
 from src.core.db import query_db
+import src.core.jev as jev
 from src.sql_generation.direct import generate_sql
 from src.caching.parameters import ExtractionError
 from src.sql_generation.plan import PlanError, generate_plan
@@ -56,21 +57,48 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
 
 def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> None:
 
-    embedding = [None]
+    embedding: list[float] = []
+    template = None
 
     if config.cache:
-        
         # 1. Turn the question into a vector.
         with report.stage("embed_question"):
             embedding = embed(question)
 
         # 2. Look for a stored template that fits the question.
-        template = select_cached_template(question, embedding, config, report)
+        templates = find_cached_templates(question, embedding, config, report)
+        if templates:
+            # 3. Let Jev choose among the usable templates.
+            descriptions = {
+                candidate_id: f"Intent: {candidate.intent}. Template: {candidate.describe_for_jev()}."
+                for candidate_id, candidate in templates.items()
+            }
+            report.jev_candidates = len(descriptions)
+            with report.stage("jev"):
+                selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
+                log.info("JEV selected: %s", selection)
+            below_min_confidence = selection.confidence < config.jev_min_confidence
+            report.jev = {
+                "selected": selection.choice is not None,
+                "confidence": selection.confidence,
+                "choice_probability": selection.choice_probability,
+                "below_min_confidence": below_min_confidence,
+                "input_tokens": selection.input_tokens,
+                "output_tokens": selection.output_tokens,
+            }
 
+            # An uncertain selection is not reused: a wrong template gives a wrong answer
+            # without any error, while generating new SQL only costs time.
+            if selection.choice is not None and not below_min_confidence:
+                template = templates[selection.choice]
+            else:
+                reason = "no template selected" if selection.choice is None else "confidence below threshold"
+                log.info(
+                    "Not reusing cached template: reason=%s choice=%s confidence=%.2f threshold=%.2f",
+                    reason, selection.choice, selection.confidence, config.jev_min_confidence,
+                )
 
-        # 3. Jev
-
-        # 4. Reuse that template, or generate new SQL if there is none or it cannot be filled in.
+        # 4. Reuse the selected template, or generate new SQL if there is none or it cannot be filled in.
         reused_sql = None
         if template is not None:
             try:
@@ -97,7 +125,7 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
         generate_new_sql(question, embedding, config, report)
         report.path = "generated"
 
-    # 4. Write the short text answer.
+    # 5. Write the short text answer.
     with report.stage("answer"):
         report.answer = format_answer(report.rows)
 
