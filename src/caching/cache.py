@@ -1,7 +1,7 @@
 """The query cache: stored query templates in Qdrant.
 
-Finding a template takes two steps. Qdrant returns stored questions that look similar to the
-new one (a coarse filter), and Jev then decides whether one of their templates really fits.
+Qdrant returns stored questions that look similar to the new one; the pipeline sends usable,
+unique templates to Jev to decide which, if any, fits.
 """
 
 import os
@@ -15,7 +15,6 @@ from pydantic import ValidationError
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-import src.core.jev as jev
 from src.core.config import PipelineConfig
 from src.sql_generation.direct import DirectTemplate
 from src.sql_generation.plan import PlanError, QueryPlan
@@ -49,10 +48,10 @@ def ensure_collection(name: str, erase: bool = False) -> None:
         qdrant().create_collection(name, vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE))
 
 
-def select_cached_template(
+def find_cached_templates(
     question: str, embedding: list[float], config: PipelineConfig, report: QueryReport
-) -> QueryPlan | DirectTemplate | None:
-    """The stored template that fits the question, or None."""
+) -> dict[str, QueryPlan | DirectTemplate]:
+    """Return unique, usable cached templates for Jev to choose from."""
 
     # Get QDrant results from query. points == candidates
     with report.stage("qdrant_search"):
@@ -67,9 +66,8 @@ def select_cached_template(
     report.top_similarity = max((point.score for point in points), default=None)
     report.qdrant_hit = len(points) > 0
 
-    # Similar questions often share one template, and Jev should see each template only once.
+    # Similar questions often share one template, so only show each template once.
     templates = {}
-    descriptions = {}
     seen = set()
     for index, point in enumerate(points):
         template = parse_template((point.payload or {}).get("query_template"), config.sql_generation)
@@ -81,36 +79,13 @@ def select_cached_template(
         seen.add(key)
         candidate_id = f"template_{index}"
         templates[candidate_id] = template
-        shape = template.describe_for_jev(config.jev_template_detail)
-        descriptions[candidate_id] = f"Intent: {template.intent}. Query shape and parameter slots: {shape}."
 
-    report.jev_candidates = len(descriptions)
-    if not descriptions:
+    if not templates:
         logger.info("Found no templates for '%s'", question)
-        return None
+        return {}
 
-    logger.info("Found %s templates for '%s': %s", len(descriptions), question, templates)
-
-    with report.stage("jev"):
-        selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
-        logger.info("JEV selected: %s", selection)
-    below_min_confidence = selection.confidence < config.jev_min_confidence
-    report.jev = {
-        "selected": selection.choice is not None,
-        "confidence": selection.confidence,
-        "choice_probability": selection.choice_probability,
-        "below_min_confidence": below_min_confidence,
-        "input_tokens": selection.input_tokens,
-        "output_tokens": selection.output_tokens,
-    }
-
-    # An uncertain selection is not reused: a wrong template gives a wrong answer without
-    # any error, while generating new SQL only costs time.
-    if selection.choice is None or below_min_confidence:
-        reason = "no template selected" if selection.choice is None else "confidence below threshold"
-        logger.info("Not reusing cached template: reason=%s choice=%s confidence=%.2f threshold=%.2f", reason, selection.choice, selection.confidence, config.jev_min_confidence)
-        return None
-    return templates[selection.choice]
+    logger.info("Found %s templates for '%s': %s", len(templates), question, templates)
+    return templates
 
 
 def parse_template(stored: object, sql_generation: str) -> QueryPlan | DirectTemplate | None:

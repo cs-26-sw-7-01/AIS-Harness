@@ -14,14 +14,10 @@ qdrant_collection = "sql_queries"
 similarity_threshold = 0.65
 # Maximum number of stored templates sent to Jev (1-254).
 candidate_limit = 10
-# How each candidate template is described to Jev:
-#   "select_only" - intent and selected columns
-#   "full"        - intent, columns, filters, parameter slots, ordering and limit
-jev_template_detail = "full"
 jev_timeout_secs = 30
 # Jev selections below this confidence (0-1) are not reused; new SQL is generated instead.
 # 0 reuses every selection.
-# Full details expose fixed filters; confidence gating rejects uncertain column matches.
+# Full template details expose fixed filters; confidence gating rejects uncertain matches.
 # The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
 jev_min_confidence = 0.85
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.

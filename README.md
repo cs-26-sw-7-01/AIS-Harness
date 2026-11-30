@@ -149,30 +149,29 @@ collection (`sql_queries_test`) and remove it afterwards.
 (`with report.stage("jev"): ...`), and every LLM call and database query is recorded under
 the stage it ran in. The benchmark writes all of that into its result files.
 
-1. **Look for a stored template.**
+1. **Find similar templates.**
    - `embed_question`: the embedding service turns the question into a vector.
    - `qdrant_search`: Qdrant returns stored questions with a cosine similarity of at least
      `similarity_threshold`, at most `candidate_limit` of them.
-   - `jev`: Jev decides whether one of their templates fits the question, or none. Jev is
-     told to choose none when the requested result or the filters differ. How a template is
-     described to Jev is set by `jev_template_detail`.
-   - **Confidence gate:** Jev returns a confidence with its choice. A selection below
-     `jev_min_confidence` is not reused; new SQL is generated instead.
-2. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
+2. **Choose a template.** `jev` decides whether one of the returned templates fits, or none.
+   Jev is told to choose none when the requested result or filters differ, and sees the intent
+   and full template details. **Confidence gate:** a selection below `jev_min_confidence` is
+   not reused; new SQL is generated instead.
+3. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
    template's parameters are filled in from the new question and the SQL runs. Reused
    templates are not validated again. If the template cannot be filled in, the question
-   falls through to step 3 (path `cache_fallback`, answer origin `cached`).
-3. **Generate new SQL** (path `generated`).
+   falls through to step 4 (path `cache_fallback`, answer origin `cached`).
+4. **Generate new SQL** (path `generated`).
    - `plan_generation`, `plan_resolve`: the LLM writes a query plan and a corrected version
      of the question, and the plan is turned into SQL from fixed building blocks.
    - With `sql_generation = "direct"` the LLM writes the SQL itself instead of a plan
      (stages `sql_generation`, `sql_resolve`), see [Direct mode](#direct-mode).
    - `validation`: with `validate = true`, LLM calls check the SQL and the rows it returns,
      see [Validation](#validation). Otherwise the SQL just runs (`db_query`).
-4. **Store the template** (`store_embed`, `store_insert`). The template that produced the
+5. **Store the template** (`store_embed`, `store_insert`). The template that produced the
    final SQL is stored in Qdrant under the corrected question, with the specific values
    stripped out. If storing fails the user still gets the answer, and the reason is reported.
-5. **Answer** (`answer`). The text answer is formatted directly from the rows, without an
+6. **Answer** (`answer`). The text answer is formatted directly from the rows, without an
    LLM call: `Found 2 matching results: name: X, MMSI: 1; ...`. This keeps the text consistent
    with the data.
 
@@ -296,7 +295,6 @@ config loads.
   | `qdrant_collection` | The Qdrant collection that holds the templates (`sql_queries`) |
   | `similarity_threshold` | Minimum Qdrant similarity for a stored question to become a Jev candidate (0-1) |
   | `candidate_limit` | Maximum number of templates sent to Jev (1-254) |
-  | `jev_template_detail` | How templates are described to Jev: `"select_only"` (intent and columns) or `"full"` (also filters, parameter slots, ordering and limit) |
   | `jev_timeout_secs` | Timeout for the Jev call |
   | `jev_min_confidence` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
   | `validate` | Run LLM validation on newly generated SQL |

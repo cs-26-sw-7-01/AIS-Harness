@@ -308,7 +308,7 @@ def seconds_axis(ax, axis="y"):
 
 def caption(config):
     return (f"candidates {config['candidate_limit']} · threshold {config['similarity_threshold']:.2f} · "
-            f"jev detail {config['jev_template_detail']} · validate {config['validate']}")
+            f"validate {config['validate']}")
 
 
 def title(ax, text, note):

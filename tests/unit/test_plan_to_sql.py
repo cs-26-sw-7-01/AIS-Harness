@@ -359,11 +359,10 @@ def test_describe_for_jev():
         "order_by": {"field": "sog", "direction": "desc"},
         "limit": 5,
     })
-    assert plan.describe_for_jev("select_only") == "Select name (vessel name), length (vessel length)"
-    assert plan.describe_for_jev("full") == (
+    assert plan.describe_for_jev() == (
         "Select name (vessel name), length (vessel length); "
         "filters: [ship_type = (literal \"Cargo\"), sog > (Number parameter)]; "
         "count: false; all: false; order: sog DESC; limit: 5"
     )
-    assert make_plan(select=[]).describe_for_jev("select_only") == "Select * (whole reports)"
-    assert "name = (VesselNameFromDb parameter)" in make_plan().describe_for_jev("full")
+    assert make_plan(select=[]).describe_for_jev().startswith("Select * (whole reports);")
+    assert "name = (VesselNameFromDb parameter)" in make_plan().describe_for_jev()

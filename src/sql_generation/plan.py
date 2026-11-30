@@ -229,13 +229,11 @@ class QueryPlan(BaseModel):
             parameter.value = None
         return template
 
-    def describe_for_jev(self, detail: str) -> str:
-        """How a candidate template is described to Jev, see `jev_template_detail` in config.toml."""
+    def describe_for_jev(self) -> str:
+        """A full description of the template for Jev."""
         columns = ", ".join(f"{field} ({COLUMN_MEANING[field]})" for field in self.select)
         if not columns:
             columns = "* (whole reports)"
-        if detail == "select_only":
-            return f"Select {columns}"
 
         extractors = {parameter.name: parameter.extractor for parameter in self.parameters}
         filters = []

@@ -30,7 +30,6 @@ class PipelineConfig:
     similarity_threshold: Annotated[float, Field(ge=0, le=1)]
     # The Jev API accepts at most 254 candidates per request.
     candidate_limit: Annotated[int, Field(ge=1, le=254)]
-    jev_template_detail: Literal["select_only", "full"]
     jev_timeout_secs: Annotated[int, Field(ge=1)]
     # A Jev selection below this confidence is not reused; new SQL is generated instead.
     jev_min_confidence: Annotated[float, Field(ge=0, le=1)]

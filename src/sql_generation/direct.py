@@ -96,10 +96,8 @@ class DirectTemplate(BaseModel):
             parameter.value = None
         return template
 
-    def describe_for_jev(self, detail: str) -> str:
-        """What Jev sees of the template, see `jev_template_detail` in config.toml."""
-        if detail == "select_only":
-            return f"Select {self.select_list()}"
+    def describe_for_jev(self) -> str:
+        """A full description of the template for Jev."""
         parameters = ", ".join(f"{{{{{parameter.name}}}}}: {parameter.extractor}" for parameter in self.parameters)
         return f"SQL: {self.sql}; parameters: [{parameters}]"
 
@@ -126,17 +124,6 @@ class DirectTemplate(BaseModel):
     def sample_values(self) -> dict[str, Any]:
         """Stand-in values, so the SQL can be parsed before the real values are known."""
         return {parameter.name: sample_value(parameter.extractor) for parameter in self.parameters}
-
-    def select_list(self) -> str:
-        """The selected expressions, for describing the template to Jev."""
-        try:
-            statements = sqlglot.parse(self.substitute(self.sample_values()), read="postgres")
-        except (PlanError, sqlglot.errors.SqlglotError):
-            return "unknown"
-        if len(statements) != 1 or not isinstance(statements[0], exp.Select):
-            return "unknown"
-        return ", ".join(expression.sql(dialect="postgres") for expression in statements[0].expressions)
-
 
 def placeholders(sql: str) -> list[tuple[str, int, int]]:
     """Every placeholder in the SQL as (name, start, end), where sql[start:end] is "{{name}}"."""
