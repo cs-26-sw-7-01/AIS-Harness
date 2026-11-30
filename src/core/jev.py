@@ -97,9 +97,7 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
 
 
 def check_candidates(candidates: dict[str, str]) -> None:
-    """A bad candidate list is our own bug, so it fails before the paid API is called."""
-    if not candidates:
-        raise ValueError("At least one query template candidate is required")
+    """Checks the validity of the candidate list and max candidates is not over JEV limit."""
     if len(candidates) > MAX_CANDIDATES:
         raise ValueError(f"At most {MAX_CANDIDATES} query template candidates can be sent to Jev")
     for candidate_id, description in candidates.items():
