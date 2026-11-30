@@ -55,34 +55,44 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
 
 
 def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> None:
-    # 1. Turn the question into a vector.
-    with report.stage("embed_question"):
-        embedding = embed(question)
 
-    # 2. Look for a stored template that fits the question.
-    template = select_cached_template(question, embedding, config, report)
+    embedding = [None]
 
-    # 3. Reuse that template, or generate new SQL if there is none or it cannot be filled in.
-    reused_sql = None
-    if template is not None:
-        try:
-            with report.stage("template_resolve"):
-                reused_sql = resolve_parameters(question, template, cached=True)
-        except (PlanError, ExtractionError) as error:
-            # A database error is not caught here: it would fail for a new template too.
-            log.warning("cached parameter resolution failed; generating a new template: %s", error)
+    if config.cache:
+        
+        # 1. Turn the question into a vector.
+        with report.stage("embed_question"):
+            embedding = embed(question)
 
-    if reused_sql is not None:
-        # Reused templates skip validation on purpose: they were validated when first stored.
-        log.info("SQL succesfully generated from template: %s", reused_sql)
-        with report.stage("db_query"):
-            report.sql, report.rows = reused_sql, query_db(reused_sql)
-        report.jev_hit = True
-        report.path = "cache_reuse"
+        # 2. Look for a stored template that fits the question.
+        template = select_cached_template(question, embedding, config, report)
+
+        # 3. Reuse that template, or generate new SQL if there is none or it cannot be filled in.
+        reused_sql = None
+        if template is not None:
+            try:
+                with report.stage("template_resolve"):
+                    reused_sql = resolve_parameters(question, template, cached=True)
+            except (PlanError, ExtractionError) as error:
+                # A database error is not caught here: it would fail for a new template too.
+                log.warning("cached parameter resolution failed; generating a new template: %s", error)
+
+        if reused_sql is not None:
+            # Reused templates skip validation on purpose: they were validated when first stored.
+            log.info("SQL succesfully generated from template: %s", reused_sql)
+            with report.stage("db_query"):
+                report.sql, report.rows = reused_sql, query_db(reused_sql)
+            report.jev_hit = True
+            report.path = "cache_reuse"
+        else:
+            log.info("Generating new SQL")
+            generate_new_sql(question, embedding, config, report)
+            report.path = "generated" if template is None else "cache_fallback"
+
     else:
         log.info("Generating new SQL")
         generate_new_sql(question, embedding, config, report)
-        report.path = "generated" if template is None else "cache_fallback"
+        report.path = "generated"
 
     # 4. Write the short text answer.
     with report.stage("answer"):
@@ -122,16 +132,20 @@ def generate_new_sql(question: str, embedding: list[float], config: PipelineConf
         with report.stage("db_query"):
             report.sql, report.rows = draft_sql, query_db(draft_sql)
 
-    # Store the template for later questions. This is best-effort: the user still gets an
-    # answer when it fails, but the reason is reported because the cache stops learning.
-    corrected_question = corrected_question.strip()
-    if not corrected_question:
-        report.template_not_stored_reason = "the LLM returned an empty corrected_question"
+    if config.cache:
+
+        # Store the template for later questions. This is best-effort: the user still gets an
+        # answer when it fails, but the reason is reported because the cache stops learning.
+        corrected_question = corrected_question.strip()
+        if not corrected_question:
+            report.template_not_stored_reason = "the LLM returned an empty corrected_question"
+        else:
+            try:
+                store_template(question, corrected_question, embedding, template, config, report)
+                report.template_stored = True
+            except Exception as error:
+                report.template_not_stored_reason = f"storing the query template failed: {error}"
+        if report.template_not_stored_reason:
+            log.warning("template not stored: %s", report.template_not_stored_reason)
     else:
-        try:
-            store_template(question, corrected_question, embedding, template, config, report)
-            report.template_stored = True
-        except Exception as error:
-            report.template_not_stored_reason = f"storing the query template failed: {error}"
-    if report.template_not_stored_reason:
-        log.warning("template not stored: %s", report.template_not_stored_reason)
+        log.info("template not stored because cache: %s", config.cache)

@@ -27,7 +27,8 @@ def fakes(monkeypatch):
     stored = []
 
     def validate(sql, question, template, corrected_question, regenerate):
-        return SimpleNamespace(sql=sql, rows=ROWS, retries=0, template=template, corrected_question=corrected_question)
+        return SimpleNamespace(sql=sql, rows=ROWS, retries=0, errors=[], template=template,
+                               corrected_question=corrected_question)
 
     def store_template(question, corrected_question, embedding, template, config, report):
         stored.append((corrected_question, template))
@@ -78,8 +79,8 @@ def test_after_a_validation_retry_the_regenerated_template_is_stored(fakes, monk
 
     def validate(sql, question, template, corrected_question, regenerate):
         new_sql, new_template, new_corrected_question = regenerate(["semantic validation failed: Contradiction"])
-        return SimpleNamespace(sql=new_sql, rows=ROWS, retries=1, template=new_template,
-                               corrected_question=new_corrected_question)
+        return SimpleNamespace(sql=new_sql, rows=ROWS, retries=1, errors=["retried once"],
+                               template=new_template, corrected_question=new_corrected_question)
 
     monkeypatch.setattr(pipeline, "generate_plan", generate_plan)
     monkeypatch.setattr(pipeline, "validate", validate)
@@ -183,3 +184,30 @@ def test_the_report_is_the_current_report_only_while_the_pipeline_runs(fakes, mo
 
     assert report.db_queries == [{"purpose": "query", "stage": "db_query", "ms": 3.2, "ok": True, "rows": 1}]
     assert report_module.current_report.get() is None
+
+
+def test_cache_can_be_switched_off(fakes, monkeypatch):
+    monkeypatch.setattr(pipeline, "embed", lambda *arguments: pytest.fail("embedding must not run when cache is disabled"))
+    monkeypatch.setattr(pipeline, "select_cached_template",
+                        lambda *arguments: pytest.fail("cache lookup must not run when cache is disabled"))
+    monkeypatch.setattr(pipeline, "store_template",
+                        lambda *arguments: pytest.fail("cache storage must not run when cache is disabled"))
+
+    report = pipeline.run_query(QUESTION, dataclasses.replace(CONFIG, cache=False))
+
+    assert (report.path, report.sql, report.rows) == ("generated", SQL[PLAN], ROWS)
+    assert report.origin == "generated"
+    assert (report.template_stored, report.template_not_stored_reason) == (False, None)
+    assert list(report.stage_ms) == ["plan_generation", "plan_resolve", "validation", "answer"]
+
+
+def test_cache_disabled_still_runs_the_database_query(fakes):
+    report = pipeline.run_query(
+        QUESTION,
+        dataclasses.replace(CONFIG, cache=False, validate=False),
+    )
+
+    assert (report.path, report.sql, report.rows) == ("generated", SQL[PLAN], ROWS)
+    assert "embed_question" not in report.stage_ms
+    assert "db_query" in report.stage_ms
+    assert fakes == []
