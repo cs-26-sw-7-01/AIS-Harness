@@ -53,6 +53,8 @@ def select_cached_template(
     question: str, embedding: list[float], config: PipelineConfig, report: QueryReport
 ) -> QueryPlan | DirectTemplate | None:
     """The stored template that fits the question, or None."""
+
+    # Get QDrant results from query. points == candidates
     with report.stage("qdrant_search"):
         points = qdrant().query_points(
             config.qdrant_collection,

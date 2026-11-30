@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Sequence
 
-from answer import format_answer
+from utils.answer import format_answer
 from src.caching.cache import embed, select_cached_template, store_template
 from src.core.config import PipelineConfig
 from src.core.db import query_db
@@ -36,7 +36,7 @@ RESOLVE_STAGE = {"plan": "plan_resolve", "direct": "sql_resolve"}
 def run_query(question: str, config: PipelineConfig) -> QueryReport:
     """Runs the whole pipeline. It never raises: a failure is reported in `report.error`.
 
-    The server passes [pipeline] from config.toml, the benchmark one of the [ablations].
+    The server passes [pipeline] from config.toml.
     """
     report = QueryReport(question=question)
     # While the pipeline runs, LLM calls and database queries are recorded in this report.
@@ -67,7 +67,10 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
         # 2. Look for a stored template that fits the question.
         template = select_cached_template(question, embedding, config, report)
 
-        # 3. Reuse that template, or generate new SQL if there is none or it cannot be filled in.
+
+        # 3. Jev
+
+        # 4. Reuse that template, or generate new SQL if there is none or it cannot be filled in.
         reused_sql = None
         if template is not None:
             try:

@@ -1,0 +1,10 @@
+SIMPLIFY
+
+1. Kald jev inde i main i stedet for inde i cached templates
+2. Nuke select_only og ryd op i koden accordingly 
+2.1. Shape skal fjernes
+3. Keys i reusable_template (cache.py l. 76 ish)
+4. Track check candidates og undersøg om den kan slettes
+5. Variable navne skal være consistent - description, plan, parameter osv. Tjek desuden om de giver mening
+6. resolve.py - clear comments on each function / blocks responsibility. Simplification if possible
+7.

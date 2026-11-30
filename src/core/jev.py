@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import httpx
 
-SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone"
+BASE_URL = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_MODEL = "jev-latest"
 # The Jev API accepts at most this many candidates per request.
 MAX_CANDIDATES = 254
@@ -56,13 +56,13 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
 
     `candidates` maps each template id to a description of that template.
     """
-    api_key = os.getenv("TYPESAFE_API_KEY", "").strip()
+    api_key = os.getenv("TYPESAFE_API_KEY")
     if not api_key:
         raise ValueError("TYPESAFE_API_KEY must be set to call Jev")
     check_candidates(candidates)
 
     payload = {
-        "model": os.getenv("JEV_MODEL", "").strip() or DEFAULT_MODEL,
+        "model": os.getenv("JEV_MODEL") or DEFAULT_MODEL,
         "state": question,
         "questions": {
             QUESTION_ID: {
@@ -73,14 +73,14 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
         },
     }
     response = http.post(
-        SYSTEM_ONE_URL,
+        BASE_URL,
         json=payload,
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout_secs,
     )
     if not response.is_success:
         raise RuntimeError(f"TypeSafe System One API returned {response.status_code}: {response.text}")
-
+ 
     body = response.json()
     answer = body.get("answers", {}).get(QUESTION_ID)
     if answer is None:

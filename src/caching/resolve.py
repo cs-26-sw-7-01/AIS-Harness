@@ -35,6 +35,8 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
     values = {}
     unresolved = []
     for parameter in template.parameters:
+
+        # For new SQL generation
         if not cached and parameter.value is not None:
             value = check_value(parameter.extractor, parameter.value)
             if parameter.extractor in {"mmsi", "callsign", "imo"} and not value_is_in_question(question, value):
@@ -47,7 +49,9 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
                     raise PlanError(f"'{parameter.name}' is not a known value mentioned in the question")
                 value = matches[0]
             values[parameter.name] = value
-        elif parameter.extractor in DATABASE_EXTRACTORS:
+
+        # For when the template is cached 
+        elif parameter.extractor in DATABASE_EXTRACTORS: 
             candidates = parameters.database_candidates(question, parameter.extractor)
             if not candidates:
                 raise NotFound(f"no known database value for '{parameter.name}'")

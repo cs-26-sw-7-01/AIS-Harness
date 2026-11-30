@@ -72,11 +72,11 @@ def query(request: QueryRequest) -> QueryResponse:
         if report.error:
             logger.error("Query failed: %s", report.error)
             raise HTTPException(status_code=500, detail=report.error)
-        origin = report.origin
-        if origin is None:
+        if report.origin is None:
             raise HTTPException(status_code=500, detail=f"Query completed with unknown pipeline path: {report.path}")
-        logger.info("Question: %s | Answer origin: %s | Answer: %s", request.prompt, origin, report.answer)
-        return QueryResponse(vessels=report.rows, answer=report.answer, origin=origin)
+        logger.info("Question: %s | Answer origin: %s | Answer: %s", request.prompt, report.origin, report.answer)
+        # What is sent to the frontend
+        return QueryResponse(vessels=report.rows, answer=report.answer, origin=report.origin)
     finally:
         request_id_context.reset(token)
 
