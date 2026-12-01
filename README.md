@@ -231,11 +231,32 @@ which lets Postgres skip the daily tables it does not need.
 
 - A lookup of one vessel (by name, MMSI, call sign or IMO) at a minute or timestamp returns
   only the newest report in it (`ORDER BY ts_raw DESC LIMIT 1`), unless the plan sets its own
-  ordering or limit. Counts and whole days are not narrowed.
+  ordering or limit. Explicit report history, aggregates, counts and whole days are not narrowed.
 - A lookup of static values without a moment, such as "how long is WISMAR", uses the
   representative values in `vessels`. Plans that explicitly use `ais_all` retain the
   report-based aggregation: the most common combination of selected values, with unknown
   placeholders ranked last.
+
+### Aggregates, alternatives and name fragments
+
+Plan mode supports numeric averages (`aggregates = [{function = "avg", field = "sog"}]`),
+distinct counts (`function = "count_distinct"`), and grouping by real columns. Scalar
+averages return `avg_<field>`; distinct counts and grouped report/vessel counts return
+`count`. Grouped plans select their grouping columns and can order by those columns.
+Unknown grouping values remain a NULL group unless explicitly excluded. AVG ignores NULL;
+report averages weight each received row equally, including duplicate received rows.
+
+Same-field alternatives use an `in` filter. Reusable vessel-name and ship-type lists use
+`vessel_names_from_db` and `ship_types_from_db` parameters, respectively. All mentioned known
+values are extracted again for each question; generated lists must match them exactly.
+Lists are limited to 100 entries. Scalar slots remain single-valued, and arbitrary nested
+AND/OR expressions are outside the plan grammar. Unresolved lists trigger fresh generation.
+
+Case-insensitive literal substring searches use `contains` and a `name_fragment` parameter.
+Fragments need not be complete names in the vessel catalog. SQL wildcard characters `%`,
+`_` and the escape character are escaped so user text is searched literally. Quoted fragments
+can contain spaces. Jev descriptions expose the aggregates, grouping, lists and substring
+operator so these requests can be distinguished from scalar lookups during cache selection.
 
 ### The `vessels` view
 
@@ -275,8 +296,8 @@ Before tuning, all 44 static name lookups from the initial smoke replay were ind
 checked against `vessels` using the requested columns and a bound name filter. The golden
 answers for q034 (CHRISTINE), q054 and q092 (ROZTOCZE), and q071 (VENUS)
 now include every matching vessel. q071 intentionally includes two separate `null` rows:
-two different vessels have an unknown positioning device. Scoring preserves duplicate rows
-and ignores row order.
+two different vessels have an unknown positioning device. Strict scoring preserves duplicate
+rows and compares row order. The sample 2 analysis also provides an unordered diagnostic.
 Requested type qualifiers still apply: q039 asks for the Passenger vessel LANGELAND and
 excludes the Cargo vessel of the same name. Both generation and cache-selection instructions
 require that qualifier to appear as a ship-type filter.
@@ -429,6 +450,51 @@ Two repeats per configuration are an exploratory screen. Compare token usage alo
 answer accuracy and incorrect cache reuse, then repeat the strongest settings before
 selecting a default. Earlier system ablations remain defined in `config.toml`; select their
 names under `[benchmark].ablations` and change `reference` to run those instead.
+
+### Second shuffled golden set
+
+[benchmark/golden_sample_2_shuffled.json](benchmark/golden_sample_2_shuffled.json) contains
+100 newly authored questions in a mixed order (shuffle seed `20261201`), rather than a
+permutation of the original set. Expected answers were authored using independent read-only
+SQL and frozen in the JSON file. They are never given to the question-answering models.
+Origins are `null`: no historical cache route is assumed for these new questions.
+Question times use minute precision. A scalar value at a minute uses its newest report;
+explicit report-history questions return all received rows, including duplicates.
+
+To run only this dataset without changing the configured tuning matrix, execute the following
+Python entry point from the repository root using the project environment. It runs one
+cold-cache replay with plan generation and validation off:
+
+```python
+from dataclasses import replace
+from pathlib import Path
+from dotenv import load_dotenv
+from benchmark import scoring
+from benchmark.main import run_matrix
+from src.core.config import Ablation, load_config
+
+load_dotenv(".env")
+scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2_shuffled.json").resolve()
+pipeline = replace(
+    load_config().pipeline, validate=False, sql_generation="plan", cache=True,
+    similarity_threshold=0.65, jev_min_confidence=0.85, candidate_limit=10,
+    qdrant_collection="sql_queries_benchmark_golden2",
+)
+run_matrix(
+    {"golden2_no_validation": Ablation(repeats=1, pipeline=pipeline, origin=False)},
+    "golden2_no_validation", None,
+)
+```
+
+This changes only the process's input and resolved settings. The original golden set and
+72-run tuning configuration remain unchanged. The manifest records the dataset filename and
+hash, and run JSON contains strict scores, returned rows, SQL and token usage for each question.
+Do not change expected answers based on observed model results.
+
+The plan grammar supports this set's averages, grouping, same-field alternatives, distinct
+counts, substring search and missing-value predicates. Maximum/minimum numeric values can
+be expressed by sorting and taking the first report; the maximum-speed reference uses `sog`
+as its output key. These are bounded operations, not support for arbitrary SQL or nested OR.
 
 ### How a benchmark invocation works
 

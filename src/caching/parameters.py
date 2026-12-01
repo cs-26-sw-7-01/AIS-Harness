@@ -37,6 +37,24 @@ def exactly_one(values: list):
     return values[0]
 
 
+def extract_name_fragment(question: str) -> str:
+    """Read literal contains text; quoted fragments may include spaces/punctuation."""
+    matches = re.findall(
+        r"\bcontain(?:s|ing)?\s+(?:\"(.+?)\"(?=\s|[,;?.]|$)|'(.+?)'(?=\s|[,;?.]|$)|([^,;?.]+))",
+        question, flags=re.IGNORECASE,
+    )
+    fragments = []
+    for double, single, unquoted in matches:
+        if unquoted.startswith(('"', "'")):
+            raise ExtractionError("unclosed quoted name fragment")
+        fragment = double or single or re.split(
+            r"\s+(?:ignoring\s+case|case[- ]insensitive|ordered\s+by|in\s+ascending|in\s+descending)\b",
+            unquoted, maxsplit=1, flags=re.IGNORECASE,
+        )[0]
+        fragments.append(fragment.strip())
+    return exactly_one(fragments)
+
+
 # ---- Splitting text into words ----
 
 # A number (with an optional minus sign and decimals) or a run of letters and digits.

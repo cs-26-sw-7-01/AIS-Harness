@@ -39,6 +39,83 @@ def sql_for(plan_json: str) -> str:
 
 # ---- Parsing the LLM reply ----
 
+@pytest.mark.parametrize("suffix", ["\nThis plan returns the requested speed.", "\n```\nExplanation."])
+def test_plan_recovers_complete_json_with_trailing_prose(monkeypatch, suffix):
+    reply = json.dumps({"corrected_question": "q", "query_plan": {"intent": "i", "all": True}})
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: reply + suffix)
+    plan, _ = generate_plan("q")
+    assert build_sql(plan) == "SELECT * FROM ais_all"
+
+
+def test_malformed_json_retries_once_and_still_validates_schema(monkeypatch):
+    replies = iter(['{"truncated":', json.dumps({"corrected_question": "q", "query_plan": {"invented": True}})])
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: next(replies))
+    with pytest.raises(ValidationError):
+        generate_plan("q")
+
+
+def test_malformed_json_retry_is_bounded(monkeypatch):
+    calls = []
+    def malformed(*a, **k):
+        calls.append(k)
+        return '{"truncated":'
+    monkeypatch.setattr(plan_module, "prompt_llm", malformed)
+    with pytest.raises(json.JSONDecodeError):
+        generate_plan("q")
+    assert len(calls) == 2
+
+
+def test_multiple_json_payloads_are_rejected(monkeypatch):
+    reply = json.dumps({"corrected_question": "q", "query_plan": {"intent": "i", "all": True}})
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: reply + '\n{}')
+    with pytest.raises(ValueError, match="single JSON object"):
+        generate_plan("q")
+
+
+@pytest.mark.parametrize("operator,sql_operator", [("is_null", "IS NULL"), ("is_not_null", "IS NOT NULL")])
+def test_null_predicates_round_trip_as_templates(operator, sql_operator):
+    plan = make_plan(source="vessels", parameters=[], select=[], count=True,
+                     filters=[{"field": "imo", "operator": operator}])
+    plan.check()
+    stored = QueryPlan.model_validate_json(plan.reusable_template().model_dump_json())
+    assert stored.to_sql({}) == f"SELECT COUNT(*) FROM vessels WHERE imo {sql_operator}"
+    assert f"imo {sql_operator}" in stored.describe_for_jev()
+
+
+@pytest.mark.parametrize("condition", [
+    {"field": "zone", "operator": "is_null"},
+    {"field": "imo", "operator": "is_null", "value": "Unknown"},
+    {"field": "imo", "operator": "is_not_null", "parameter": "vessel_name"},
+])
+def test_invalid_null_predicates_are_rejected(condition):
+    plan = make_plan(parameters=[], filters=[condition])
+    with pytest.raises(PlanError):
+        plan.check()
+
+
+def test_history_preserves_minute_reports_without_changing_scalar_lookup():
+    plan = make_plan(parameters=[], select=["ts_raw", "sog"], filters=[
+        {"field": "mmsi", "operator": "eq", "value": 219022903},
+        {"field": "ts_raw", "operator": "eq", "value": "2026-09-10T12:01"},
+    ])
+    assert build_sql(plan).endswith("ORDER BY ts_raw DESC LIMIT 1")
+    history = plan.model_copy(update={"report_history": True})
+    history.check()
+    sql = history.to_sql({})
+    assert "LIMIT" not in sql and "GROUP BY" not in sql and "DISTINCT" not in sql
+    assert "ORDER BY" not in sql
+    assert "report_history: true" in history.describe_for_jev()
+    assert "report_history: true" in history.reusable_template().describe_for_jev()
+    history.order_by = plan_module.OrderBy(field="ts_raw", direction="asc")
+    assert history.to_sql({}).endswith("ORDER BY ts_raw ASC")
+
+
+@pytest.mark.parametrize("changes", [{"source": "vessels"}, {"count": True, "select": []}])
+def test_history_rejects_non_report_queries(changes):
+    plan = make_plan(report_history=True, **changes)
+    with pytest.raises(PlanError, match="report_history"):
+        plan.check()
+
 def test_generate_plan_parses_the_reply_even_inside_code_fences(monkeypatch):
     reply = {"corrected_question": " Show me cargo ships. ", "query_plan": {
         "intent": "List cargo vessels", "filters": [{"field": "ship_type", "operator": "eq", "value": "Cargo"}]}}

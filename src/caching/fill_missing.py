@@ -100,6 +100,9 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
         raise PlanError(f"parameter '{slot.name}' lacks evidence in the question")
     value = check_value(slot.extractor, selection.value)
 
+    if slot.extractor == "name_fragment" and evidence.casefold().strip() != value.casefold():
+        raise PlanError("name fragment does not match its evidence")
+
     if slot.extractor in parameters.DATABASE_EXTRACTORS and value not in slot.candidates:
         raise PlanError(f"parameter '{slot.name}' is not a database candidate")
     if slot.extractor == "number":
