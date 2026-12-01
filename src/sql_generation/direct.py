@@ -51,6 +51,8 @@ class DirectTemplate(BaseModel):
         names = set()
         extractors = set()
         for parameter in self.parameters:
+            if parameter.extractor in ("vessel_names_from_db", "ship_types_from_db"):
+                raise PlanError("list extractors are supported only in query plans")
             if parameter.name in names:
                 raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
             if parameter.extractor in extractors:

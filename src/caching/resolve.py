@@ -39,11 +39,16 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
     values: dict[str, Any] = {}
     unresolved: list[Unresolved] = []
     for parameter in template.parameters:
+        if parameter.extractor in LIST_EXTRACTORS:
+            values[parameter.name] = resolve_list(question, parameter, cached)
+            continue
         # Validate the LLM's value for a newly generated template.
         if not cached and parameter.value is not None:
             value = check_value(parameter.extractor, parameter.value)
             if parameter.extractor in {"mmsi", "callsign", "imo"} and not value_is_in_question(question, value):
                 raise PlanError(f"'{parameter.name}' is not present in the question")
+            if parameter.extractor == "name_fragment" and not value_is_in_question(question, value):
+                raise PlanError("name fragment is not present in the question")
             if parameter.extractor in DATABASE_EXTRACTORS:
                 candidates = parameters.database_candidates(question, parameter.extractor)
                 supplied = parameters.database_candidates(str(value), parameter.extractor)
@@ -111,6 +116,8 @@ def value_is_in_question(question: str, value: Any) -> bool:
 def extract_value(question: str, template, parameter) -> Any:
     """Extract a non-database value and ensure numeric comparisons match the template."""
     match parameter.extractor:
+        case "name_fragment":
+            return parameters.extract_name_fragment(question)
         case "mmsi":
             return parameters.extract_mmsi(question)
         case "callsign":
@@ -140,6 +147,10 @@ def check_value(extractor: str, value: Any) -> Any:
     and identifiers and dates are validated and normalized.
     """
     match extractor:
+        case "name_fragment":
+            if not isinstance(value, str) or not value.strip() or len(value) > 128:
+                raise PlanError("name fragment must contain 1 to 128 characters")
+            return value.strip()
         case "mmsi":
             if isinstance(value, bool) or not re.fullmatch(r"\d{9}", str(value)):
                 raise PlanError("parameter from 'mmsi' must be a nine-digit integer")
@@ -175,6 +186,39 @@ def check_value(extractor: str, value: Any) -> Any:
             if not isinstance(value, str) or not value.strip():
                 raise PlanError(f"parameter from '{extractor}' must be non-empty text")
             return value.strip()
+
+
+LIST_EXTRACTORS = {
+    "vessel_names_from_db": "vessel_name_from_db",
+    "ship_types_from_db": "ship_type_from_db",
+}
+
+
+def resolve_list(question: str, parameter, cached: bool) -> list[str]:
+    """List slots represent all named alternatives, never an arbitrary candidate subset.
+
+    Regenerate when deterministic extraction cannot resolve the list. The scalar LLM
+    fallback deliberately cannot fill list slots or silently drop a requested entity.
+    """
+    extractor = LIST_EXTRACTORS[parameter.extractor]
+    candidates = parameters.database_candidates(question, extractor)
+    if not 1 <= len(candidates) <= 100:
+        raise PlanError("list extraction requires 1 to 100 known values in the question")
+    if not cached:
+        supplied = parameter.value
+        if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
+            raise PlanError("generated list parameter requires a nonempty JSON list")
+        canonical = []
+        for value in supplied:
+            if not isinstance(value, str) or not value.strip():
+                raise PlanError("list entries must be nonempty text")
+            matches = parameters.database_candidates(value, extractor)
+            if len(matches) != 1:
+                raise PlanError("list entry must identify one known database value")
+            canonical.append(matches[0])
+        if len(set(canonical)) != len(canonical) or set(canonical) != set(candidates):
+            raise PlanError("list parameter must include every requested value exactly once")
+    return candidates
 
 
 def check_zone(question: str, value: Any) -> str:

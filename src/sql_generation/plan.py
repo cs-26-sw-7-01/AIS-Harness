@@ -44,7 +44,7 @@ STATIC_FIELDS = {
     "position_fixing_device", "length", "width", "size_a", "size_b", "size_c", "size_d",
 }
 
-OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "is_null": "IS NULL", "is_not_null": "IS NOT NULL"}
+OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "is_null": "IS NULL", "is_not_null": "IS NOT NULL", "in": "IN", "contains": "CONTAINS (case-insensitive literal text)"}
 
 # The fields each extractor can deliver a value for.
 EXTRACTOR_FIELDS = {
@@ -58,6 +58,9 @@ EXTRACTOR_FIELDS = {
     "callsign": {"callsign"},
     "imo": {"imo"},
     "number": NUMERIC_FIELDS,
+    "vessel_names_from_db": {"name"},
+    "ship_types_from_db": {"ship_type"},
+    "name_fragment": {"name"},
     "explicit_date": {"ts_raw"},
     "date_range_start": {"ts_raw"},
     "date_range_end": {"ts_raw"},
@@ -106,12 +109,13 @@ def known_field(name: str) -> str:
 
 
 FieldName = Annotated[str, AfterValidator(known_field)]
-Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "is_not_null"]
+Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "is_not_null", "in", "contains"]
 # How a parameter's value is found in a new question, see parameters.py.
 Extractor = Literal[
     "vessel_name_from_db", "ship_type_from_db", "cargo_type_from_db", "type_of_mobile_from_db",
     "position_fixing_device_from_db", "zone_name_from_db", "mmsi", "callsign", "imo", "number",
     "explicit_date", "date_range_start", "date_range_end",
+    "vessel_names_from_db", "ship_types_from_db", "name_fragment",
 ]
 
 # The LLM must not invent keys, so unknown ones are an error.
@@ -147,6 +151,17 @@ class OrderBy(BaseModel):
     direction: Literal["asc", "desc"]
 
 
+class Aggregate(BaseModel):
+    """Only explicitly supported aggregates; output names are fixed by the operation."""
+    model_config = STRICT
+    function: Literal["avg", "count_distinct"]
+    field: FieldName
+
+    @property
+    def output_name(self) -> str:
+        return f"avg_{self.field}" if self.function == "avg" else "count"
+
+
 class QueryPlan(BaseModel):
     model_config = STRICT
     intent: str = ""
@@ -160,6 +175,8 @@ class QueryPlan(BaseModel):
     count: bool = False
     all: bool = False
     report_history: bool = False
+    aggregates: list[Aggregate] = []
+    group_by: list[FieldName] = []
 
     # ---- The template interface (shared with direct.DirectTemplate) ----
 
@@ -199,6 +216,11 @@ class QueryPlan(BaseModel):
             extractor = extractors[filter.parameter]
             if filter.field not in EXTRACTOR_FIELDS[extractor]:
                 raise PlanError(f"extractor '{extractor}' cannot provide a value for field '{filter.field}'")
+            is_list = extractor in ("vessel_names_from_db", "ship_types_from_db")
+            if is_list != (filter.operator == "in"):
+                raise PlanError("list parameters require IN; IN parameters require a list extractor")
+            if extractor == "name_fragment" and filter.operator != "contains":
+                raise PlanError("name_fragment parameters require contains")
             used.add(filter.parameter)
 
         for name in extractors:
@@ -245,6 +267,11 @@ class QueryPlan(BaseModel):
     def describe_for_jev(self) -> str:
         """A full description of the template for Jev."""
         columns = ", ".join(f"{field} ({COLUMN_MEANING[field]})" for field in self.select)
+        aggregate_columns = [f"{a.function.upper()}({a.field}) AS {a.output_name}" for a in self.aggregates]
+        if self.count and self.group_by:
+            aggregate_columns.append("COUNT(*) AS count")
+        if aggregate_columns:
+            columns = ", ".join(([columns] if columns else []) + aggregate_columns)
         if not columns:
             columns = "* (static vessel records)" if self.source == "vessels" else "* (whole reports)"
 
@@ -257,6 +284,8 @@ class QueryPlan(BaseModel):
             if filter.parameter is not None:
                 if filter.parameter in extractors:
                     constraint = f"{camel_case(extractors[filter.parameter])} parameter"
+                    if extractors[filter.parameter] in ("vessel_names_from_db", "ship_types_from_db"):
+                        constraint += " (list of every requested value)"
                 else:
                     constraint = "missing parameter"
             elif filter.value is not None:
@@ -270,10 +299,11 @@ class QueryPlan(BaseModel):
             order = f"{self.order_by.field} {self.order_by.direction.upper()}"
         limit = self.effective_limit()
         history = "; report_history: true (every matching received report; preserve duplicates)" if self.report_history else ""
+        grouping = f"; group_by: {', '.join(self.group_by)}" if self.group_by else ""
         return (
             f"Select {columns}; filters: [{', '.join(filters)}]; count: {str(self.count).lower()}; "
             f"all: {str(self.all).lower()}; order: {order}; limit: {'none' if limit is None else limit}; "
-            f"source: {self.source} ({'one row per vessel; representative static values' if self.source == 'vessels' else 'AIS reports'}){history}"
+            f"source: {self.source} ({'one row per vessel; representative static values' if self.source == 'vessels' else 'AIS reports'}){history}{grouping}"
         )
 
     # ---- Single-vessel lookups ----
@@ -284,7 +314,7 @@ class QueryPlan(BaseModel):
         A vessel has thousands of position reports, so such a lookup must return one row
         and not one row per report.
         """
-        if self.report_history or self.count or len(self.select) != 1:
+        if self.aggregates or self.group_by or self.report_history or self.count or len(self.select) != 1:
             return False
         intent = self.intent.lower()
         if not any(phrase in intent for phrase in ("a vessel", "the vessel", "one vessel", "single vessel")):
@@ -308,7 +338,7 @@ class QueryPlan(BaseModel):
                 parsed = parse_ts_raw(filter.value)
                 if parsed is not None and parsed[0] != "day":
                     at_a_moment = True
-        return not self.report_history and not self.count and not self.all and self.identifies_one_vessel() and at_a_moment
+        return not self.aggregates and not self.group_by and not self.report_history and not self.count and not self.all and self.identifies_one_vessel() and at_a_moment
 
     def is_vessel_value_lookup(self) -> bool:
         """One value of one vessel without a moment, such as "how long is WISMAR".
@@ -318,7 +348,9 @@ class QueryPlan(BaseModel):
         who wants the value at a certain time asks for that time instead.
         """
         return (
-            not self.report_history
+            not self.aggregates
+            and not self.group_by
+            and not self.report_history
             and not self.count
             and not self.all
             and len(self.select) > 0
@@ -421,7 +453,9 @@ Turn a question about vessels or AIS reports into a reusable query template. Ret
     "limit": number | null,
     "count": boolean,
     "all": boolean,
-    "report_history": boolean
+    "report_history": boolean,
+    "aggregates": [{"function": "avg" | "count_distinct", "field": "..."}],
+    "group_by": ["field", "..."]
   }
 }
 
@@ -466,12 +500,15 @@ Supported parameter extractors:
 - imo: one seven-digit IMO number explicitly labeled in the question; the value is the seven
   digits as a string, without an "IMO" prefix
 - number: one number following an explicit comparison phrase
+- vessel_names_from_db: a JSON list of all requested known vessel names; use only with name IN
+- ship_types_from_db: a JSON list of all requested known ship types; use only with ship_type IN
+- name_fragment: literal text the user asks names to contain; use only with name contains
 - explicit_date: one explicit date or timestamp in the question
 - date_range_start and date_range_end: the two explicit endpoints when the question requests
   a date range; use both exactly once, in chronological order in the question
 
 Supported operators:
-- Text fields: eq, ne
+- Text fields: eq, ne, in (nonempty JSON list), contains (case-insensitive literal substring)
 - Any real column: is_null, is_not_null (no value or parameter; not valid for zone)
 - Zone field: eq (inside the named zone), ne (outside the named zone)
 - Numeric and mmsi fields: eq, ne, gt, gte, lt, lte
@@ -487,6 +524,27 @@ Use the field name ts_raw, not the original CSV heading "Timestamp".
 
 Rules:
 - Include only conditions explicitly requested by the user. Combine conditions with AND.
+- Same-field alternatives use one IN filter, not separate equality filters joined by AND.
+  For multiple vessel names/types, use vessel_names_from_db/ship_types_from_db parameters
+  containing every requested value. Do not select an arbitrary single candidate.
+- A name contains request uses contains and a name_fragment parameter, not an exact-name
+  database extractor. Treat wildcard characters as literal text. Never invent SQL patterns.
+- For arithmetic averages use aggregates=[{"function":"avg","field":"sog"}] (or the
+  requested numeric field), with select=[] for scalar results; output key is avg_<field>.
+  Average received reports for temporal data, and one row per vessel for static attributes.
+  AVG ignores NULL; do not treat unknown values as zero. Never infer a latest-report limit.
+- Maximum/highest and minimum/lowest numeric values are also supported: select only the
+  requested field, keep all requested filters, set order_by to that field DESC for maximum
+  or ASC for minimum, and limit=1, with aggregates=[] and group_by=[]. This one-result
+  interpretation is allowed even without an explicit numeric result limit in the question.
+  Do not reject extrema because there is no max/min function in the aggregate schema.
+- For counts per category, use count=true, group_by=[category], select=[category].
+  Return every group including NULL unless the user excludes it. Count output key is count.
+- For distinct vessels reporting in a period, use source="ais_all", count=false,
+  select=[], aggregates=[{"function":"count_distinct","field":"mmsi"}]; output key is count.
+- group_by may be combined with averages/distinct counts. Select exactly the grouping fields.
+  Leave aggregates=[] and group_by=[] for ordinary requests. Order grouped results only by a
+  grouping field; do not invent aggregate ordering or operations outside this grammar.
 - Preserve vessel-type qualifiers even alongside an identifier: "the passenger vessel X"
   requires both name=X and ship_type="Passenger"; "the cargo ship X" requires name=X and
   ship_type="Cargo". Names can be shared by vessels of different types. Return every vessel
@@ -494,7 +552,7 @@ Rules:
 - An identity question such as "which vessel has IMO ..." or "which ship has call sign ..."
   asks for the vessel name: select=["name"]. It does not ask for a whole vessel record.
   Use the identifier as a filter, not as an additional selected column unless requested.
-- Set select to the database field(s) the user asks to see. Use [] for count queries,
+- Set select to the database field(s) the user asks to see. Use [] for ungrouped count queries,
   requests to list vessels/reports without specifying columns, or explicit requests for every
   column.
 - Write intent as a short semantic summary that distinguishes selected data from filters.
@@ -555,6 +613,9 @@ Rules:
 - Set limit to the requested number when the user explicitly asks for a number of results. limit applies to database rows, which may be AIS reports rather than distinct vessels; do not imply that it guarantees a requested number of distinct vessels.
 
 Examples:
+Question: "Compare the lengths of NERTHUS and DEUTSCHLAND, ordered by MMSI."
+Answer: {"corrected_question":"Compare the lengths of NERTHUS and DEUTSCHLAND, ordered by MMSI.","query_plan":{"intent":"Compare lengths of requested vessels","source":"vessels","select":["name","length"],"parameters":[{"name":"names","extractor":"vessel_names_from_db","value":["NERTHUS","DEUTSCHLAND"]}],"filters":[{"field":"name","operator":"in","parameter":"names"}],"order_by":{"field":"mmsi","direction":"asc"},"limit":null}}
+
 Question: "List every report for MMSI 219022903 on 2026-09-10 at 12:01; show ts_raw and speed, oldest first."
 Answer: {"corrected_question":"List every report for MMSI 219022903 on 2026-09-10 at 12:01; show ts_raw and speed, oldest first.","query_plan":{"intent":"List every received report in a minute","source":"ais_all","report_history":true,"select":["ts_raw","sog"],"parameters":[{"name":"mmsi","extractor":"mmsi","value":219022903},{"name":"time","extractor":"explicit_date","value":"2026-09-10T12:01"}],"filters":[{"field":"mmsi","operator":"eq","parameter":"mmsi"},{"field":"ts_raw","operator":"eq","parameter":"time"}],"order_by":{"field":"ts_raw","direction":"asc"},"limit":null,"count":false,"all":false}}
 
