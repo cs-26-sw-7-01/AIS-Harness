@@ -93,7 +93,7 @@ def test_a_correct_answer_is_recorded_with_its_score_time_calls_and_rows():
     assert (record["db"]["queries"], record["db"]["total_ms"]) == (1, 12.5)
     assert record["cache"]["qdrant_hit"] and not record["cache"]["jev_hit"]
     assert record["cache"]["jev"]["confidence"] == 0.4
-    assert record["validation"] == {"enabled": PIPELINE.validate, "retries": 1}
+    assert record["validation"] == {"enabled": PIPELINE.validate, "retries": 1, "errors": []}
     assert record["data"]["rows"] == [{"mmsi": 1}]
     assert (record["origin"], record["expected_origin"]) == ("generated", "generated")
     assert main.status(record) == "correct"
@@ -228,7 +228,7 @@ def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
     matrix_dir = main.run_matrix(two_ablations(), reference="full", question_limit=None)
 
     assert matrix_dir.parent == tmp_path / "results"
-    files = sorted(str(path.relative_to(matrix_dir)) for path in matrix_dir.rglob("*") if path.is_file())
+    files = sorted(path.relative_to(matrix_dir).as_posix() for path in matrix_dir.rglob("*") if path.is_file())
     assert files == ["full/run-01/run-01.json", "full/run-02/run-02.json", "manifest.json",
                      "no_validation/run-01/run-01.json"]
     # Every run starts from an emptied collection.

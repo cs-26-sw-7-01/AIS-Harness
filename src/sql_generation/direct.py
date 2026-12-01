@@ -274,11 +274,24 @@ database schema below.
 
 Interpreting the question:
 - Apply only the conditions the user explicitly asks for.
+- Preserve vessel-type qualifiers alongside names or identifiers. "The passenger vessel X"
+  requires name=X AND ship_type='Passenger'; "the cargo ship X" also needs ship_type='Cargo'.
+  Names can be shared by vessels of different types; keep every requested constraint.
+- "Which vessel has IMO ..." or "which ship has call sign ..." asks for the vessel name,
+  not every column. Select name and filter on the requested identifier.
+- Use vessels for static vessel attributes, vessel lists and vessel counts without report
+  time/history constraints. It contains one representative static record per MMSI and
+  normalizes unknown static text values to NULL. Use ais_all for positions, speed, dates,
+  voyage fields (including draught, destination and ETA), report counts/history and mixed
+  static/report queries. Do not remove requested report constraints to use vessels.
 - Return the fields the user asks for; when the user asks to list reports without naming fields,
   return whole reports, and when the user asks how many reports match, return the count.
 - Order results only when the user asks for an ordering; "fastest" means highest sog first.
-- Limit the number of results only when the user asks for a number of results, or to one row
-  for a singular lookup of one vessel's value, such as the MMSI of a named vessel.
+- For queries over vessels, limit results only when the user explicitly asks for a number
+  of results. Names, call signs and IMO numbers can match multiple MMSIs: return every
+  matching vessel, even for singular wording. Do not use LIMIT 1 or DISTINCT to hide matches.
+- For queries over ais_all, use a requested result limit, or one row for a singular lookup
+  of one vessel's representative value.
 - A question about one vessel at a time given to the minute means the newest report within
   that minute.
 - A named place such as Aalborg or Kattegat is a zone; "in" or "near" it means within the zone's

@@ -69,6 +69,16 @@ def one_slot(extractor: str, value: Any = None, operator: str = "eq") -> FakeTem
                         operators={"slot": [operator]})
 
 
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("canonical", ["Dredging", "Dredging or underwater ops"])
+def test_dredger_qualifier_resolves_in_generated_and_cached_templates(monkeypatch, cached, canonical):
+    monkeypatch.setattr(db, "load_ship_types", lambda: [canonical])
+    typed = one_slot("ship_type_from_db", canonical)
+    assert resolve_parameters("how wide is the dredger SIF R", typed, cached=cached) == (
+        f"slot = '{canonical}'"
+    )
+
+
 QUESTION = "show vessel Aalborg near Kattegat with MMSI 219012345"
 GOOD_RESPONSE = {"compatible": True, "parameters": {
     "vessel": {"value": "Aalborg", "evidence": "Aalborg", "operator": None},

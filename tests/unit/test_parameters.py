@@ -254,6 +254,18 @@ def test_ship_type_comes_from_the_database(monkeypatch):
     assert parameters.database_candidates("cargo and tanker ships", "ship_type_from_db") == ["Cargo", "Tanker"]
 
 
+@pytest.mark.parametrize("wording", ["dredger", "dredgers", "dredging vessel", "dredging ship"])
+@pytest.mark.parametrize("canonical", ["Dredging", "Dredging or underwater ops"])
+def test_ship_type_aliases_resolve_only_existing_catalog_values(monkeypatch, wording, canonical):
+    monkeypatch.setattr(db, "load_ship_types", lambda: [canonical, "Cargo"])
+    assert parameters.database_candidates(f"how wide is the {wording} SIF R", "ship_type_from_db") == [
+        canonical
+    ]
+    assert parameters.database_candidates("a dredgerish vessel", "ship_type_from_db") == []
+    monkeypatch.setattr(db, "load_ship_types", lambda: ["Cargo"])
+    assert parameters.database_candidates(wording, "ship_type_from_db") == []
+
+
 @pytest.mark.parametrize("extractor, loader, question, expected", [
     ("cargo_type_from_db", "load_cargo_types", "ships with cargo type category y", ["Category Y"]),
     ("type_of_mobile_from_db", "load_type_of_mobile_values", "class a transponders", ["Class A"]),

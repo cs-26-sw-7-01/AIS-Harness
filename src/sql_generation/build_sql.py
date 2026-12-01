@@ -7,7 +7,7 @@ so a plan cannot smuggle in arbitrary SQL. Text values are quoted and numbers ar
 from datetime import datetime, timedelta
 from typing import Any
 
-from src.sql_generation.plan import NUMERIC_FIELDS, OPERATORS, TEXT_FIELDS, Filter, PlanError, QueryPlan, parse_ts_raw
+from src.sql_generation.plan import NUMERIC_FIELDS, OPERATORS, STATIC_FIELDS, TEXT_FIELDS, Filter, PlanError, QueryPlan, parse_ts_raw
 
 MAX_LIMIT = 10_000
 
@@ -31,15 +31,15 @@ def build_sql(plan: QueryPlan) -> str:
 
     columns = ", ".join(plan.select)
     if plan.count:
-        sql = "SELECT COUNT(*) FROM ais_all"
+        sql = f"SELECT COUNT(*) FROM {plan.source}"
     elif not plan.select:
-        sql = "SELECT * FROM ais_all"
+        sql = f"SELECT * FROM {plan.source}"
     else:
-        sql = f"SELECT {columns} FROM ais_all"
+        sql = f"SELECT {columns} FROM {plan.source}"
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
 
-    if plan.is_vessel_value_lookup():
+    if plan.source == "ais_all" and plan.is_vessel_value_lookup():
         placeholders = " OR ".join(placeholder_condition(field) for field in plan.select)
         return sql + (
             f" GROUP BY {columns} ORDER BY CASE WHEN {placeholders} THEN 1 ELSE 0 END, "
@@ -77,6 +77,13 @@ def check_template(plan: QueryPlan) -> None:
 
 def check_structure(plan: QueryPlan) -> None:
     """Rejects plans that make no sense as a query, before any SQL is written."""
+    if plan.source == "vessels":
+        fields = set(plan.select) | {filter.field for filter in plan.filters}
+        if plan.order_by:
+            fields.add(plan.order_by.field)
+        unsupported = fields - STATIC_FIELDS
+        if unsupported:
+            raise PlanError(f"vessels only supports static fields; use ais_all for: {', '.join(sorted(unsupported))}")
     limit = plan.effective_limit()
     if plan.all and plan.filters:
         raise PlanError("all=true cannot be combined with filters")

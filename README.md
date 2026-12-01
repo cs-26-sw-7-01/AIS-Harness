@@ -163,7 +163,8 @@ the stage it ran in. The benchmark writes all of that into its result files.
    falls through to step 4 (path `cache_fallback`, answer origin `cached`).
 4. **Generate new SQL** (path `generated`).
    - `plan_generation`, `plan_resolve`: the LLM writes a query plan and a corrected version
-     of the question, and the plan is turned into SQL from fixed building blocks.
+     of the question, and the plan is turned into SQL from fixed building blocks. The plan's
+     `source` selects `vessels` for static vessel data or `ais_all` for report-level data.
    - With `sql_generation = "direct"` the LLM writes the SQL itself instead of a plan
      (stages `sql_generation`, `sql_resolve`), see [Direct mode](#direct-mode).
    - `validation`: with `validate = true`, LLM calls check the SQL and the rows it returns,
@@ -231,10 +232,10 @@ which lets Postgres skip the daily tables it does not need.
 - A lookup of one vessel (by name, MMSI, call sign or IMO) at a minute or timestamp returns
   only the newest report in it (`ORDER BY ts_raw DESC LIMIT 1`), unless the plan sets its own
   ordering or limit. Counts and whole days are not narrowed.
-- A lookup of one value of one vessel without a moment, such as "how long is WISMAR",
-  returns the vessel's most common value across its reports. Placeholders (`NULL`, an empty
-  string, `Unknown`, `Undefined`, `Unknown value`) rank last. A vessel sends thousands of
-  reports and a few are incomplete or disagree, so the most common value is the stable answer.
+- A lookup of static values without a moment, such as "how long is WISMAR", uses the
+  representative values in `vessels`. Plans that explicitly use `ais_all` retain the
+  report-based aggregation: the most common combination of selected values, with unknown
+  placeholders ranked last.
 
 ### The `vessels` view
 
@@ -244,6 +245,41 @@ names, ship types, cargo types, transponder classes and positioning devices come
 view, and are loaded once and kept until the server restarts. MMSI, call sign and IMO filters
 are checked against the view's indexed columns. The database holds vessel reports only
 (Class A and Class B transponders).
+
+Plan mode can also answer directly from this view. The generated plan sets `source` to
+`"vessels"` for static lookups, vessel lists and vessel counts. Supported fields are MMSI,
+name, call sign, IMO, ship type, AIS transponder class, cargo type, positioning device, length,
+width and the four GPS antenna offsets (`size_a` through `size_d`). Each static field holds
+its own most common known value, so a multi-column answer can differ from the most common
+combination found in raw reports. The view is refreshed separately after new data loads.
+
+Dates, positions, speed, zones, navigation status, draught, destination, ETA and explicit
+report history/counts use `source = "ais_all"`, including requests that mix static and
+report data. The builder rejects report-only selected, filtered or ordered fields with
+`source = "vessels"`. Counting from `vessels` counts vessels; counting from `ais_all` counts
+reports. An empty selection returns all columns of the selected source.
+
+Stored plans without a `source` keep the previous `ais_all` behavior. New templates store
+their source and expose its row meaning to Jev, so vessel-level and report-level templates
+can be distinguished during reuse. Start benchmarks with an empty cache as usual. Review
+golden expectations for static lists/counts and multi-column static answers before comparing
+these results with earlier runs: this changes answer semantics, not just query speed.
+
+Names, call signs and IMO numbers need not be unique. For a static lookup, both generation
+modes are instructed to return every matching vessel without an inferred `LIMIT 1`; plan
+mode also disables its implicit identity-lookup limit for `vessels`. Explicit user-requested
+limits still apply. Equal requested values from separate vessels remain separate rows.
+Report-time lookup behavior is unchanged.
+
+Before tuning, all 44 static name lookups from the initial smoke replay were independently
+checked against `vessels` using the requested columns and a bound name filter. The golden
+answers for q034 (CHRISTINE), q054 and q092 (ROZTOCZE), and q071 (VENUS)
+now include every matching vessel. q071 intentionally includes two separate `null` rows:
+two different vessels have an unknown positioning device. Scoring preserves duplicate rows
+and ignores row order.
+Requested type qualifiers still apply: q039 asks for the Passenger vessel LANGELAND and
+excludes the Cargo vessel of the same name. Both generation and cache-selection instructions
+require that qualifier to appear as a ship-type filter.
 
 ### Zones
 
@@ -342,6 +378,57 @@ uv run benchmark/analysis/summarize.py <time>    # 2. compare the ablations: sum
 `qdrant_collection` before every run, so that runs cannot reuse each other's templates.
 Don't run it against a Qdrant whose templates you want to keep. It also calls the paid LLM
 and Jev APIs for every question; use `limit` for a cheap first try.
+
+### Run the cache tuning screen
+
+The current [config.toml](config.toml) selects all 36 combinations of similarity thresholds
+`0.50`, `0.65`, `0.80`; Jev confidence cutoffs `0.00`, `0.50`, `0.70`, `0.85`; and candidate
+limits `10`, `25`, `254`. Each has `repeats = 2`: **72 complete replays, 7,920 question
+executions** with the 110-question set. Start them all with one command:
+
+```sh
+uv run -m benchmark.main
+```
+
+The runner executes them sequentially in two rotating rounds and writes one results directory.
+Each replay starts with an empty `sql_queries_benchmark_tuning` collection. The server's
+`sql_queries` collection is not reset by these tuning ablations. Do not run two tuning
+invocations at the same time: they share the tuning collection.
+
+All tuning ablations explicitly use plan generation, validation on and cache enabled. Jev
+already receives full template details. Origin scoring is off: changing reuse decisions is
+expected during tuning, so accuracy is judged by the returned data rather than agreement
+with historical cached/generated origins. Confidence `0.00` accepts any selected template,
+but Jev may still choose `none`. The reference `tune_s065_c085_k10` uses the original
+0.65 / 0.85 / 10 cache settings; it is a cached reference, not the uncached baseline.
+
+Static unknown values follow the `vessels` view's normalization to `NULL`. In particular,
+q070 (ABBY's positioning device) expects `null`: all 6,543 raw reports contain the missing
+value marker `Undefined`, which the view excludes. This expectation was checked against
+the raw reports and view definition before the tuning screen; the previous run's files
+retain their original scoring and golden-set hash.
+
+Model selection still comes from `.env` or process environment overrides. Before starting,
+set `LLM_PROVIDER`, `LLM_API_KEY` and the exact `LLM_MODEL` for the Sonnet version you intend
+to test. Keep that model, the Jev version (`JEV_MODEL`), embedding service and database
+snapshot fixed throughout the screen. The tuning grid does not switch models.
+
+For a cheap live smoke test, temporarily select only `tune_s065_c085_k10` in
+`[benchmark].ablations`, set `limit = 3`, and set that ablation's `repeats = 1`. Restore
+the full list, `limit = 110`, and `repeats = 2` before the full screen. Even the smoke test
+calls the configured services and resets the tuning collection.
+
+After the run, use the directory printed by the runner:
+
+```sh
+uv run benchmark/analysis/summarize.py <time>
+uv run benchmark/analysis/mean_runs.py <time>
+```
+
+Two repeats per configuration are an exploratory screen. Compare token usage alongside
+answer accuracy and incorrect cache reuse, then repeat the strongest settings before
+selecting a default. Earlier system ablations remain defined in `config.toml`; select their
+names under `[benchmark].ablations` and change `reference` to run those instead.
 
 ### How a benchmark invocation works
 
