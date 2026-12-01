@@ -44,7 +44,7 @@ STATIC_FIELDS = {
     "position_fixing_device", "length", "width", "size_a", "size_b", "size_c", "size_d",
 }
 
-OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "is_null": "IS NULL", "is_not_null": "IS NOT NULL"}
 
 # The fields each extractor can deliver a value for.
 EXTRACTOR_FIELDS = {
@@ -106,7 +106,7 @@ def known_field(name: str) -> str:
 
 
 FieldName = Annotated[str, AfterValidator(known_field)]
-Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte"]
+Operator = Literal["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "is_not_null"]
 # How a parameter's value is found in a new question, see parameters.py.
 Extractor = Literal[
     "vessel_name_from_db", "ship_type_from_db", "cargo_type_from_db", "type_of_mobile_from_db",
@@ -159,6 +159,7 @@ class QueryPlan(BaseModel):
     limit: int | None = None
     count: bool = False
     all: bool = False
+    report_history: bool = False
 
     # ---- The template interface (shared with direct.DirectTemplate) ----
 
@@ -183,6 +184,10 @@ class QueryPlan(BaseModel):
 
         used = set()
         for filter in self.filters:
+            if filter.operator in ("is_null", "is_not_null"):
+                if filter.value is not None or filter.parameter is not None:
+                    raise PlanError("null predicates cannot contain a value or parameter")
+                continue
             if filter.value is not None and filter.parameter is not None:
                 raise PlanError(f"{filter.field} filter cannot contain both a literal value and a parameter")
             if filter.value is None and filter.parameter is None:
@@ -246,6 +251,9 @@ class QueryPlan(BaseModel):
         extractors = {parameter.name: parameter.extractor for parameter in self.parameters}
         filters = []
         for filter in self.filters:
+            if filter.operator in ("is_null", "is_not_null"):
+                filters.append(f"{filter.field} {OPERATORS[filter.operator]}")
+                continue
             if filter.parameter is not None:
                 if filter.parameter in extractors:
                     constraint = f"{camel_case(extractors[filter.parameter])} parameter"
@@ -261,10 +269,11 @@ class QueryPlan(BaseModel):
         if self.order_by:
             order = f"{self.order_by.field} {self.order_by.direction.upper()}"
         limit = self.effective_limit()
+        history = "; report_history: true (every matching received report; preserve duplicates)" if self.report_history else ""
         return (
             f"Select {columns}; filters: [{', '.join(filters)}]; count: {str(self.count).lower()}; "
             f"all: {str(self.all).lower()}; order: {order}; limit: {'none' if limit is None else limit}; "
-            f"source: {self.source} ({'one row per vessel; representative static values' if self.source == 'vessels' else 'AIS reports'})"
+            f"source: {self.source} ({'one row per vessel; representative static values' if self.source == 'vessels' else 'AIS reports'}){history}"
         )
 
     # ---- Single-vessel lookups ----
@@ -275,7 +284,7 @@ class QueryPlan(BaseModel):
         A vessel has thousands of position reports, so such a lookup must return one row
         and not one row per report.
         """
-        if self.count or len(self.select) != 1:
+        if self.report_history or self.count or len(self.select) != 1:
             return False
         intent = self.intent.lower()
         if not any(phrase in intent for phrase in ("a vessel", "the vessel", "one vessel", "single vessel")):
@@ -299,7 +308,7 @@ class QueryPlan(BaseModel):
                 parsed = parse_ts_raw(filter.value)
                 if parsed is not None and parsed[0] != "day":
                     at_a_moment = True
-        return not self.count and not self.all and self.identifies_one_vessel() and at_a_moment
+        return not self.report_history and not self.count and not self.all and self.identifies_one_vessel() and at_a_moment
 
     def is_vessel_value_lookup(self) -> bool:
         """One value of one vessel without a moment, such as "how long is WISMAR".
@@ -309,7 +318,8 @@ class QueryPlan(BaseModel):
         who wants the value at a certain time asks for that time instead.
         """
         return (
-            not self.count
+            not self.report_history
+            and not self.count
             and not self.all
             and len(self.select) > 0
             and self.order_by is None
@@ -372,7 +382,21 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
             "Generate a new plan that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_plan")
-    generated = GeneratedPlan.model_validate_json(strip_code_fences(reply))
+    # Decode exactly one JSON object. Prose after a complete object does not change
+    # its meaning; malformed/truncated JSON gets one bounded formatting retry.
+    for attempt in range(2):
+        try:
+            content = strip_code_fences(reply)
+            payload, end = json.JSONDecoder().raw_decode(content)
+            remainder = content[end:].strip().removeprefix("```").strip()
+            if not isinstance(payload, dict) or remainder.startswith(("{", "[")):
+                raise ValueError("expected a single JSON object")
+            generated = GeneratedPlan.model_validate(payload)
+            break
+        except json.JSONDecodeError:
+            if attempt:
+                raise
+            reply = prompt_llm(question, instruction + "\nYour previous response was malformed JSON. Return one complete JSON object only.", purpose="generate_plan")
 
     logger.info("New query plan generated: %s", generated.query_plan)
 
@@ -396,7 +420,8 @@ Turn a question about vessels or AIS reports into a reusable query template. Ret
     "order_by": {"field": "...", "direction": "asc" | "desc"} | null,
     "limit": number | null,
     "count": boolean,
-    "all": boolean
+    "all": boolean,
+    "report_history": boolean
   }
 }
 
@@ -447,6 +472,7 @@ Supported parameter extractors:
 
 Supported operators:
 - Text fields: eq, ne
+- Any real column: is_null, is_not_null (no value or parameter; not valid for zone)
 - Zone field: eq (inside the named zone), ne (outside the named zone)
 - Numeric and mmsi fields: eq, ne, gt, gte, lt, lte
 - ts_raw: eq, ne, gt, gte, lt, lte
@@ -454,7 +480,7 @@ Supported operators:
 For ts_raw, use YYYY-MM-DD for a whole calendar date, YYYY-MM-DDTHH:MM for a time given to
 the minute (it covers that whole minute), or YYYY-MM-DDTHH:MM:SS only when the question gives
 seconds. Never add seconds the question did not give: "2026-09-08 at 20:00" is
-"2026-09-08T20:00", not "2026-09-08T20:00:00". For one vessel at a time, use ts_raw eq; the
+"2026-09-08T20:00", not "2026-09-08T20:00:00". For a scalar value of one vessel at a time, use ts_raw eq; the
 newest report in that minute is returned, so do not set order_by or limit for it. The database stores this field as a
 timestamp without time zone; the original CSV timestamp format is DD/MM/YYYY HH:MM:SS.
 Use the field name ts_raw, not the original CSV heading "Timestamp".
@@ -497,8 +523,10 @@ Rules:
 - Only parameterize a numeric comparison value when the question has exactly one such value.
   If it has multiple comparison values, keep those filter values literal so extraction cannot
   assign the wrong number to the wrong field.
-- Every declared parameter must be referenced by a filter, and every filter must contain exactly
-  one of value or parameter.
+- Every declared parameter must be referenced by a filter. Comparisons must contain exactly
+  one of value or parameter; is_null/is_not_null must contain neither.
+- For missing or unknown static values in vessels, use is_null, never equality to "Unknown".
+  For known values use is_not_null. Literal report values such as "Unknown" remain text comparisons.
 - Use the SQL field names above, not display labels from the CSV.
 - For ship types and database-backed categorical filters, preserve the user's requested value.
 - Use a zone filter for a named place such as Aalborg or Kattegat, with a zone_name_from_db
@@ -520,10 +548,19 @@ Rules:
 - For a request for vessel attributes, include an equality filter for the requested identifier. If the user asks for static attributes such as length, width, or ship type without requesting a specific time or report history, use source="vessels" and limit=null unless a result count is explicitly requested. Return one row for every matching vessel.
 - Do not use limit: 1 to narrow a query that matches multiple vessels. A requested number of vessels is not necessarily the same as a requested number of database rows.
 - For a vessel's value at a specific time, use the requested ts_raw filter and do not set order_by or limit; the query builder selects the newest report in that time period.
-- Preserve report-level results for requests for report counts, history, time series, or all matching reports. Do not apply the single-vessel attribute rule to those requests.
+- Set report_history=true for requests for every matching report, report history or time series,
+  including within a single minute. Use source="ais_all", preserve received duplicate rows,
+  and set limit=null unless explicitly requested. Preserve requested ordering. Set
+  report_history=false for scalar latest-value lookups and counts. Do not narrow history to one row.
 - Set limit to the requested number when the user explicitly asks for a number of results. limit applies to database rows, which may be AIS reports rather than distinct vessels; do not imply that it guarantees a requested number of distinct vessels.
 
 Examples:
+Question: "List every report for MMSI 219022903 on 2026-09-10 at 12:01; show ts_raw and speed, oldest first."
+Answer: {"corrected_question":"List every report for MMSI 219022903 on 2026-09-10 at 12:01; show ts_raw and speed, oldest first.","query_plan":{"intent":"List every received report in a minute","source":"ais_all","report_history":true,"select":["ts_raw","sog"],"parameters":[{"name":"mmsi","extractor":"mmsi","value":219022903},{"name":"time","extractor":"explicit_date","value":"2026-09-10T12:01"}],"filters":[{"field":"mmsi","operator":"eq","parameter":"mmsi"},{"field":"ts_raw","operator":"eq","parameter":"time"}],"order_by":{"field":"ts_raw","direction":"asc"},"limit":null,"count":false,"all":false}}
+
+Question: "How many vessels have no known IMO number?"
+Answer: {"corrected_question":"How many vessels have no known IMO number?","query_plan":{"intent":"Count vessels with missing IMO","source":"vessels","select":[],"parameters":[],"filters":[{"field":"imo","operator":"is_null"}],"order_by":null,"limit":null,"count":true,"all":false}}
+
 Question: "show me cargo ships"
 Answer: {"corrected_question":"Show me cargo ships.","query_plan":{"intent":"List cargo vessels","source":"vessels","select":[],"parameters":[],"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}],"order_by":null,"limit":null,"count":false,"all":false}}
 

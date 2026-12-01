@@ -275,8 +275,8 @@ Before tuning, all 44 static name lookups from the initial smoke replay were ind
 checked against `vessels` using the requested columns and a bound name filter. The golden
 answers for q034 (CHRISTINE), q054 and q092 (ROZTOCZE), and q071 (VENUS)
 now include every matching vessel. q071 intentionally includes two separate `null` rows:
-two different vessels have an unknown positioning device. Scoring preserves duplicate rows
-and ignores row order.
+two different vessels have an unknown positioning device. Strict scoring preserves duplicate
+rows and compares row order. The sample 2 analysis also provides an unordered diagnostic.
 Requested type qualifiers still apply: q039 asks for the Passenger vessel LANGELAND and
 excludes the Cargo vessel of the same name. Both generation and cache-selection instructions
 require that qualifier to appear as a ship-type filter.
@@ -429,6 +429,47 @@ Two repeats per configuration are an exploratory screen. Compare token usage alo
 answer accuracy and incorrect cache reuse, then repeat the strongest settings before
 selecting a default. Earlier system ablations remain defined in `config.toml`; select their
 names under `[benchmark].ablations` and change `reference` to run those instead.
+
+### Second shuffled golden set
+
+[benchmark/golden_sample_2_shuffled.json](benchmark/golden_sample_2_shuffled.json) contains
+100 newly authored questions in a mixed order (shuffle seed `20261201`), rather than a
+permutation of the original set. Expected answers come from independent read-only SQL,
+recorded in [benchmark/golden_sample_2_reference.json](benchmark/golden_sample_2_reference.json).
+The reference SQL and annotations are never given to the question-answering models.
+Origins are `null`: no historical cache route is assumed for these new questions.
+Question times use minute precision. A scalar value at a minute uses its newest report;
+explicit report-history questions return all received rows, including duplicates.
+The plan's `report_history` flag prevents the implicit latest-report limit for those requests.
+Missing static values use `is_null`/`is_not_null` predicates rather than literal placeholders.
+
+Run one cold-cache replay with plan generation and validation off:
+
+```sh
+uv run -m benchmark.run_golden_sample_2
+```
+
+Generate its detailed findings after the replay:
+
+```sh
+uv run -m benchmark.analyze_golden_sample_2 benchmark/results/<time>
+```
+
+This writes `golden2_findings.txt` and `golden2_findings.json`, including strict accuracy,
+scope breakdowns and an unordered-row diagnostic. It does not change benchmark scores.
+
+This uses similarity `0.65`, confidence `0.85`, candidate limit `10`, and the dedicated
+`sql_queries_benchmark_golden2` collection. It leaves the original golden set, pipeline
+implementation and 72-run tuning configuration unchanged. Its manifest records the second
+set's filename and hash. The reference annotations distinguish requests within the current
+original contract from capability probes (such as averages, grouping and OR). Scope labels
+remain fixed for comparison: missing-value probes are now supported, and maximum speed can
+be expressed by sorting and taking the first report. The maximum-speed reference uses `sog`
+as its output key, matching that supported projection.
+
+The independent reference builder is `uv run -m benchmark.build_golden_sample_2`. Only run
+it when intentionally defining a new database snapshot, before evaluating the model.
+Do not regenerate expected answers based on observed model results.
 
 ### How a benchmark invocation works
 

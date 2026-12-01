@@ -77,6 +77,8 @@ def check_template(plan: QueryPlan) -> None:
 
 def check_structure(plan: QueryPlan) -> None:
     """Rejects plans that make no sense as a query, before any SQL is written."""
+    if plan.report_history and (plan.source != "ais_all" or plan.count):
+        raise PlanError("report_history requires non-count AIS report rows")
     if plan.source == "vessels":
         fields = set(plan.select) | {filter.field for filter in plan.filters}
         if plan.order_by:
@@ -107,6 +109,10 @@ def check_structure(plan: QueryPlan) -> None:
 
 def check_operator(filter: Filter) -> None:
     """Text fields and zones only support eq and ne: "a name greater than X" means nothing."""
+    if filter.operator in ("is_null", "is_not_null"):
+        if filter.field == "zone":
+            raise PlanError("zone is not a column and cannot use null predicates")
+        return
     numeric_or_time = filter.field in NUMERIC_FIELDS or filter.field in ("mmsi", "ts_raw")
     if not numeric_or_time and filter.operator not in ("eq", "ne"):
         raise PlanError(f"{filter.field} only supports 'eq' and 'ne'")
@@ -116,6 +122,10 @@ def build_condition(filter: Filter) -> str:
     check_operator(filter)
     field, value = filter.field, filter.value
     operator = OPERATORS[filter.operator]
+    if filter.operator in ("is_null", "is_not_null"):
+        if value is not None or filter.parameter is not None:
+            raise PlanError("null predicates cannot contain a value or parameter")
+        return f"{field} {operator}"
     if filter.parameter is not None:
         raise PlanError(f"unresolved query parameter '{filter.parameter}' for {field}")
     if value is None:
