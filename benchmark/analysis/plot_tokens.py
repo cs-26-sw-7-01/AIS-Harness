@@ -2,6 +2,11 @@
 
 from pathlib import Path
 
+import matplotlib
+
+# These charts are saved to files; a GUI backend is unnecessary on servers and CI.
+matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 import numpy as np
 

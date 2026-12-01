@@ -343,6 +343,13 @@ DATABASE_EXTRACTORS = {
     "zone_name_from_db",
 }
 
+# Common vessel-type wording differs from the AIS catalog label. Aliases only apply
+# when the corresponding canonical value actually exists in the database catalog.
+SHIP_TYPE_ALIASES = {
+    "Dredging": ["dredger", "dredgers", "dredging vessel", "dredging ship"],
+    "Dredging or underwater ops": ["dredger", "dredgers", "dredging vessel", "dredging ship"],
+}
+
 
 def database_candidates(question: str, extractor: str) -> list[str]:
     """The database values of this kind that the question mentions, in database spelling.
@@ -353,7 +360,7 @@ def database_candidates(question: str, extractor: str) -> list[str]:
     if extractor == "vessel_name_from_db":
         known = {name: [] for name in db.load_vessel_names()}
     elif extractor == "ship_type_from_db":
-        known = {ship_type: [] for ship_type in db.load_ship_types()}
+        known = {ship_type: SHIP_TYPE_ALIASES.get(ship_type, []) for ship_type in db.load_ship_types()}
     elif extractor == "cargo_type_from_db":
         known = {cargo_type: [] for cargo_type in db.load_cargo_types()}
     elif extractor == "type_of_mobile_from_db":

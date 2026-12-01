@@ -1,3 +1,5 @@
+from itertools import product
+
 import pytest
 
 from src.core.config import load_config, parse_config
@@ -34,10 +36,34 @@ def test_the_real_config_file_loads_with_the_server_defaults():
     assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
     assert pipeline.jev_min_confidence == 0.85
     assert pipeline.cache is True
-    assert config.ablations["cache"].pipeline == pipeline
-    assert config.ablations["no_cache"].pipeline.cache is False
-    assert len(config.ablations) == 2
-    assert config.benchmark.ablations == ["cache", "no_cache"]
+    assert config.ablations["baseline"].pipeline.cache is False
+
+
+def test_the_selected_tuning_grid_covers_every_combination_twice():
+    config = load_config()
+    selected = [config.ablations[name] for name in config.benchmark.ablations]
+
+    assert len(selected) == 36
+    assert all(name.startswith("tune_") for name in config.benchmark.ablations)
+    assert sum(ablation.repeats for ablation in selected) == 72
+    assert all(ablation.repeats == 2 for ablation in selected)
+    combinations = {
+        (ablation.pipeline.similarity_threshold, ablation.pipeline.jev_min_confidence,
+         ablation.pipeline.candidate_limit)
+        for ablation in selected
+    }
+    assert combinations == set(product([0.50, 0.65, 0.80], [0.00, 0.50, 0.70, 0.85], [10, 25, 254]))
+    for ablation in selected:
+        assert ablation.pipeline.qdrant_collection == "sql_queries_benchmark_tuning"
+        assert ablation.pipeline.qdrant_collection != config.pipeline.qdrant_collection
+        assert ablation.pipeline.sql_generation == "plan"
+        assert ablation.pipeline.validate is True
+        assert ablation.pipeline.cache is True
+        assert ablation.origin is False
+    assert config.benchmark.limit == 110
+    assert config.benchmark.reference == "tune_s065_c085_k10"
+    reference = config.ablations[config.benchmark.reference].pipeline
+    assert (reference.similarity_threshold, reference.jev_min_confidence, reference.candidate_limit) == (0.65, 0.85, 10)
 
 
 def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():

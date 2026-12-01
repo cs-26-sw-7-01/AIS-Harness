@@ -25,6 +25,14 @@ INSTRUCTIONS = (
     "current question; do not treat them as fixed literals. Choose none if a required value is "
     "absent, remains ambiguous even with context, requires multiple values in a single slot, or if "
     "the requested result, filter, operator, ordering, count behavior, or limit differs. The "
+    "source and row meaning must also match: vessels returns one static record per vessel, "
+    "while ais_all returns AIS reports. Do not use a static vessel template for report history "
+    "or values at a requested time, or a report-count template to count vessels. The "
+    "vessels view can contain several vessels with the same name: absent an explicitly "
+    "requested result limit, reject templates that limit those matches to one row. The "
+    "question's vessel-type qualifiers require matching filters: 'passenger vessel X' needs "
+    "both name and Passenger ship_type filters. Reject a name-only template for such a question, "
+    "even when its intent sounds similar. The "
     "template returns exactly the columns it lists, each with its meaning in parentheses: it "
     "matches only if the question asks for every listed column and for no other column. A template "
     "that returns more, fewer, or different columns does not match, even when its intent sounds "
@@ -98,6 +106,8 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
 
 def check_candidates(candidates: dict[str, str]) -> None:
     """Checks the validity of the candidate list and max candidates is not over JEV limit."""
+    if not candidates:
+        raise ValueError("At least one query template candidate is required")
     if len(candidates) > MAX_CANDIDATES:
         raise ValueError(f"At most {MAX_CANDIDATES} query template candidates can be sent to Jev")
     for candidate_id, description in candidates.items():

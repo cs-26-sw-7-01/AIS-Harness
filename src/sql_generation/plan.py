@@ -1,6 +1,6 @@
 """Query plans: the LLM describes a question as a plan instead of writing SQL itself.
 
-A plan says what to select, filter on and order by. Values that change from question to
+A plan says which source to read and what to select, filter on and order by. Values that change from question to
 question (a vessel name, a date) can be marked as parameters. A plan whose parameter values
 are left open is a reusable template: a later, similar question only has to fill them in.
 
@@ -37,6 +37,12 @@ NUMERIC_FIELDS = {
 ALL_FIELDS = TEXT_FIELDS | NUMERIC_FIELDS | {"mmsi", "ts_raw", "zone"}
 # Fields that name one vessel, for the single-vessel lookups below.
 VESSEL_FIELDS = {"name", "mmsi", "callsign", "imo"}
+# Static columns shared by ais_all and the one-row-per-vessel materialized view.
+# Voyage-dependent fields (including draught) must still come from AIS reports.
+STATIC_FIELDS = {
+    "mmsi", "name", "callsign", "imo", "ship_type", "type_of_mobile", "cargo_type",
+    "position_fixing_device", "length", "width", "size_a", "size_b", "size_c", "size_d",
+}
 
 OPERATORS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 
@@ -144,6 +150,8 @@ class OrderBy(BaseModel):
 class QueryPlan(BaseModel):
     model_config = STRICT
     intent: str = ""
+    # Old cached plans keep their report semantics when this key is absent.
+    source: Literal["ais_all", "vessels"] = "ais_all"
     parameters: list[Parameter] = []
     select: list[FieldName] = []
     filters: list[Filter] = []
@@ -233,7 +241,7 @@ class QueryPlan(BaseModel):
         """A full description of the template for Jev."""
         columns = ", ".join(f"{field} ({COLUMN_MEANING[field]})" for field in self.select)
         if not columns:
-            columns = "* (whole reports)"
+            columns = "* (static vessel records)" if self.source == "vessels" else "* (whole reports)"
 
         extractors = {parameter.name: parameter.extractor for parameter in self.parameters}
         filters = []
@@ -255,7 +263,8 @@ class QueryPlan(BaseModel):
         limit = self.effective_limit()
         return (
             f"Select {columns}; filters: [{', '.join(filters)}]; count: {str(self.count).lower()}; "
-            f"all: {str(self.all).lower()}; order: {order}; limit: {'none' if limit is None else limit}"
+            f"all: {str(self.all).lower()}; order: {order}; limit: {'none' if limit is None else limit}; "
+            f"source: {self.source} ({'one row per vessel; representative static values' if self.source == 'vessels' else 'AIS reports'})"
         )
 
     # ---- Single-vessel lookups ----
@@ -315,6 +324,10 @@ class QueryPlan(BaseModel):
         return self.order_by
 
     def effective_limit(self) -> int | None:
+        # A name, call sign or IMO can match several vessel records. The view already
+        # has one row per MMSI, so it needs no inferred single-row limit at all.
+        if self.source == "vessels":
+            return self.limit
         if self.limit is None and (self.is_single_vessel_identity_lookup() or self.is_vessel_lookup_at_a_moment()):
             return 1
         return self.limit
@@ -367,11 +380,12 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
 
 
 PLAN_INSTRUCTION = """
-Turn a question about AIS vessel reports into a reusable query template. Return ONLY JSON matching:
+Turn a question about vessels or AIS reports into a reusable query template. Return ONLY JSON matching:
 {
   "corrected_question": "the user's question with spelling and grammar corrected",
   "query_plan": {
     "intent": "short description of the requested result and filters",
+    "source": "vessels" | "ais_all",
     "select": ["field_to_return", "..."],
     "parameters": [{"name": "...", "extractor": "...", "value": ...}],
     "filters": [
@@ -399,6 +413,21 @@ Use only the fields below. Never invent a field or write SQL.
 - Numeric fields: latitude, longitude, rot, sog, cog, heading, width, length,
   draught, size_a, size_b, size_c, size_d
 - Timestamp field: ts_raw
+
+Choose source to match the requested data:
+- Use source="vessels" for static vessel information without a requested report time or
+  history, including identity, dimensions, lists of vessels and counts of vessels. This
+  materialized view has one row per MMSI. Each static column is its most common known value
+  across reports, excluding unknown placeholders; a value never known is NULL.
+  Its supported fields are mmsi, name, callsign, imo, ship_type, type_of_mobile, cargo_type,
+  position_fixing_device, length, width, size_a, size_b, size_c, size_d.
+- Use source="ais_all" if any requested column, filter or ordering requires ts_raw,
+  latitude, longitude, zone, nav_status, rot, sog, cog, heading, draught, destination or eta.
+  Also use ais_all for explicit report counts, history, time series, or values at a specific
+  date/time, even if the selected columns are static. Do not remove a requested time or
+  report constraint just to use vessels. Mixed static and report fields use ais_all.
+- All selected, filtered and ordered fields must exist in the chosen source. An empty
+  select returns every column of that source. Do not invent a join or extra source.
 
 Supported parameter extractors:
 - vessel_name_from_db: one known vessel name from vessels.name
@@ -432,6 +461,13 @@ Use the field name ts_raw, not the original CSV heading "Timestamp".
 
 Rules:
 - Include only conditions explicitly requested by the user. Combine conditions with AND.
+- Preserve vessel-type qualifiers even alongside an identifier: "the passenger vessel X"
+  requires both name=X and ship_type="Passenger"; "the cargo ship X" requires name=X and
+  ship_type="Cargo". Names can be shared by vessels of different types. Return every vessel
+  satisfying all requested filters, not every vessel with that name regardless of type.
+- An identity question such as "which vessel has IMO ..." or "which ship has call sign ..."
+  asks for the vessel name: select=["name"]. It does not ask for a whole vessel record.
+  Use the identifier as a filter, not as an additional selected column unless requested.
 - Set select to the database field(s) the user asks to see. Use [] for count queries,
   requests to list vessels/reports without specifying columns, or explicit requests for every
   column.
@@ -467,16 +503,21 @@ Rules:
 - For ship types and database-backed categorical filters, preserve the user's requested value.
 - Use a zone filter for a named place such as Aalborg or Kattegat, with a zone_name_from_db
   parameter when making the zone reusable.
-- Use count=true only when the user asks how many matching position reports there are.
-- Use all=true only when the user explicitly asks to see all reports without filters.
+- Use count=true for how many matching vessels (source="vessels") or position reports
+  (source="ais_all") there are. Do not substitute report counts for vessel counts.
+- Use all=true only when the user explicitly asks to see all vessels or reports without filters.
 - Use order_by only when the user requests ordering. For "fastest", order by sog desc.
 - Set limit only when the user requests a result limit. Limits must be from 1 to 10000.
-- For a singular lookup of a vessel's MMSI by name, or name by MMSI, set limit to 1.
+- With source="vessels", use limit=null unless the user explicitly requests a number of
+  results. A name, call sign or IMO can match multiple vessels: return every matching row,
+  even when the question says "the vessel". Do not select one arbitrarily or use DISTINCT
+  to hide vessels with equal attribute values. A lookup by MMSI already has at most one row.
+- With source="ais_all", a singular MMSI-by-name or name-by-MMSI lookup may use limit=1.
 - If the question cannot be represented with these fields and operations, return a template
   with intent "unsupported request", no parameters, empty filters, all=false, no ordering,
   no limit, and count=false.
 - Determine whether the request is for one identified vessel, multiple vessels, a requested number of results, or report-level data. Do not infer an exact count from singular or plural wording alone.
-- For a request for one identified vessel's attributes, include an equality filter that identifies that vessel. If the user asks for descriptive attributes such as length, width, or ship type without requesting a specific time or report history, set limit to 1, even if they did not explicitly request a result count. This returns one representative combination of the selected attributes across that vessel's reports.
+- For a request for vessel attributes, include an equality filter for the requested identifier. If the user asks for static attributes such as length, width, or ship type without requesting a specific time or report history, use source="vessels" and limit=null unless a result count is explicitly requested. Return one row for every matching vessel.
 - Do not use limit: 1 to narrow a query that matches multiple vessels. A requested number of vessels is not necessarily the same as a requested number of database rows.
 - For a vessel's value at a specific time, use the requested ts_raw filter and do not set order_by or limit; the query builder selects the newest report in that time period.
 - Preserve report-level results for requests for report counts, history, time series, or all matching reports. Do not apply the single-vessel attribute rule to those requests.
@@ -484,7 +525,7 @@ Rules:
 
 Examples:
 Question: "show me cargo ships"
-Answer: {"corrected_question":"Show me cargo ships.","query_plan":{"intent":"List cargo vessels","select":[],"parameters":[],"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}],"order_by":null,"limit":null,"count":false,"all":false}}
+Answer: {"corrected_question":"Show me cargo ships.","query_plan":{"intent":"List cargo vessels","source":"vessels","select":[],"parameters":[],"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}],"order_by":null,"limit":null,"count":false,"all":false}}
 
 Question: "show cargo ships in Aalborg"
 Answer: {"corrected_question":"Show cargo ships in Aalborg.","query_plan":{"intent":"List vessels of a requested ship type inside a requested zone","select":[],"parameters":[{"name":"ship_type","extractor":"ship_type_from_db","value":"Cargo"},{"name":"zone","extractor":"zone_name_from_db","value":"AALBORG"}],"filters":[{"field":"ship_type","operator":"eq","parameter":"ship_type"},{"field":"zone","operator":"eq","parameter":"zone"}],"order_by":null,"limit":null,"count":false,"all":false}}
@@ -499,10 +540,19 @@ Question: "show reports between 2026-09-08 and 2026-09-10"
 Answer: {"corrected_question":"Show reports between 2026-09-08 and 2026-09-10.","query_plan":{"intent":"List reports in a requested date range","select":[],"parameters":[{"name":"start_date","extractor":"date_range_start","value":"2026-09-08"},{"name":"end_date","extractor":"date_range_end","value":"2026-09-10"}],"filters":[{"field":"ts_raw","operator":"gte","parameter":"start_date"},{"field":"ts_raw","operator":"lte","parameter":"end_date"}],"order_by":null,"limit":null,"count":false,"all":false}}
 
 Question: "show me the MMSI of the vessel named RODSAND"
-Answer: {"corrected_question":"Show me the MMSI of the vessel named RODSAND.","query_plan":{"intent":"Find a vessel MMSI by vessel name","select":["mmsi"],"parameters":[{"name":"vessel_name","extractor":"vessel_name_from_db","value":"RODSAND"}],"filters":[{"field":"name","operator":"eq","parameter":"vessel_name"}],"order_by":null,"limit":1,"count":false,"all":false}}
+Answer: {"corrected_question":"Show me the MMSI of the vessel named RODSAND.","query_plan":{"intent":"Find a vessel MMSI by vessel name","source":"vessels","select":["mmsi"],"parameters":[{"name":"vessel_name","extractor":"vessel_name_from_db","value":"RODSAND"}],"filters":[{"field":"name","operator":"eq","parameter":"vessel_name"}],"order_by":null,"limit":null,"count":false,"all":false}}
 
 Question: "find the mmsi of the vessel with IMO 9017769"
-Answer: {"corrected_question":"Find the MMSI of the vessel with IMO 9017769.","query_plan":{"intent":"Find a vessel MMSI by IMO number","select":["mmsi"],"parameters":[{"name":"imo_number","extractor":"imo","value":"9017769"}],"filters":[{"field":"imo","operator":"eq","parameter":"imo_number"}],"order_by":null,"limit":1,"count":false,"all":false}}
+Answer: {"corrected_question":"Find the MMSI of the vessel with IMO 9017769.","query_plan":{"intent":"Find a vessel MMSI by IMO number","source":"vessels","select":["mmsi"],"parameters":[{"name":"imo_number","extractor":"imo","value":"9017769"}],"filters":[{"field":"imo","operator":"eq","parameter":"imo_number"}],"order_by":null,"limit":null,"count":false,"all":false}}
+
+Question: "what are the length and width of the vessel with MMSI 219012345?"
+Answer: {"corrected_question":"What are the length and width of the vessel with MMSI 219012345?","query_plan":{"intent":"Find static vessel dimensions by MMSI","source":"vessels","select":["length","width"],"parameters":[{"name":"mmsi","extractor":"mmsi","value":219012345}],"filters":[{"field":"mmsi","operator":"eq","parameter":"mmsi"}],"order_by":null,"limit":null,"count":false,"all":false}}
+
+Question: "how many cargo vessels are there?"
+Answer: {"corrected_question":"How many cargo vessels are there?","query_plan":{"intent":"Count cargo vessels","source":"vessels","select":[],"parameters":[],"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}],"order_by":null,"limit":null,"count":true,"all":false}}
+
+Question: "which vessel has IMO number 9017769?"
+Answer: {"corrected_question":"Which vessel has IMO number 9017769?","query_plan":{"intent":"Find a vessel name by IMO number","source":"vessels","select":["name"],"parameters":[{"name":"imo_number","extractor":"imo","value":"9017769"}],"filters":[{"field":"imo","operator":"eq","parameter":"imo_number"}],"order_by":null,"limit":null,"count":false,"all":false}}
 
 Question: "what was the speed over ground of WISMAR on 2026-09-08 at 20:00"
 Answer: {"corrected_question":"What was the speed over ground of WISMAR on 2026-09-08 at 20:00?","query_plan":{"intent":"Find the speed over ground of a requested vessel at a requested time","select":["sog"],"parameters":[{"name":"vessel_name","extractor":"vessel_name_from_db","value":"WISMAR"},{"name":"report_time","extractor":"explicit_date","value":"2026-09-08T20:00"}],"filters":[{"field":"name","operator":"eq","parameter":"vessel_name"},{"field":"ts_raw","operator":"eq","parameter":"report_time"}],"order_by":null,"limit":null,"count":false,"all":false}}

@@ -55,7 +55,7 @@ def test_sql_that_passes_is_returned_with_its_rows_and_template(monkeypatch):
     fake_llm(monkeypatch, ["entailment"])
     regenerate = FakeRegenerate()
 
-    assert run(regenerate) == validation.ValidationResult(SQL, ROWS, 0, "template 0", "corrected 0")
+    assert run(regenerate) == validation.ValidationResult(SQL, ROWS, 0, "template 0", "corrected 0", [])
     assert regenerate.calls == []
 
 
@@ -65,8 +65,8 @@ def test_a_failed_semantics_check_regenerates_with_the_reasoning(monkeypatch):
 
     result = run(regenerate)
 
-    assert result == validation.ValidationResult(NEW_SQL, ROWS, 1, "template 1", "corrected 1")
     error = "semantic validation failed: Contradiction: the rows are about another vessel"
+    assert result == validation.ValidationResult(NEW_SQL, ROWS, 1, "template 1", "corrected 1", [error])
     assert regenerate.calls == [[error]]
     # The second attempt validates the new SQL and tells decompose why the first one failed.
     assert error in instructions[3]
