@@ -37,6 +37,58 @@ def test_generate_sql_parses_the_reply_and_the_template_passes_its_check(monkeyp
     assert instructions[1].endswith("Generate a new query template that addresses them:\n- bad")
 
 
+def test_generate_sql_retries_once_for_malformed_json(monkeypatch):
+    reply = {
+        "corrected_question": "Show cargo ships.",
+        "query_template": {"intent": "List cargo ships", "sql": "SELECT * FROM ais_all", "parameters": []},
+    }
+    instructions = []
+    responses = iter(["The question asks for cargo ships.\n" + json.dumps(reply), json.dumps(reply)])
+
+    def fake_llm(prompt, instruction, **kwargs):
+        instructions.append((instruction, kwargs["purpose"]))
+        return next(responses)
+
+    monkeypatch.setattr(direct, "prompt_llm", fake_llm)
+    generated, corrected_question = direct.generate_sql("show cargo ships")
+
+    assert generated.sql == "SELECT * FROM ais_all"
+    assert corrected_question == "Show cargo ships."
+    assert len(instructions) == 2
+    assert instructions[0] == (direct.INSTRUCTION, "generate_sql")
+    assert instructions[1][0].startswith(direct.INSTRUCTION)
+    assert "previous response was malformed JSON" in instructions[1][0]
+    assert instructions[1][1] == "generate_sql"
+
+
+def test_generate_sql_does_not_retry_schema_validation_failures(monkeypatch):
+    calls = []
+
+    def fake_llm(prompt, instruction, **kwargs):
+        calls.append(kwargs["purpose"])
+        return '{"corrected_question":"x"}'
+
+    monkeypatch.setattr(direct, "prompt_llm", fake_llm)
+    with pytest.raises(ValidationError):
+        direct.generate_sql("question")
+
+    assert calls == ["generate_sql"]
+
+
+def test_generate_sql_stops_after_one_malformed_json_retry(monkeypatch):
+    calls = []
+
+    def fake_llm(prompt, instruction, **kwargs):
+        calls.append(kwargs["purpose"])
+        return "not JSON"
+
+    monkeypatch.setattr(direct, "prompt_llm", fake_llm)
+    with pytest.raises(ValidationError):
+        direct.generate_sql("question")
+
+    assert calls == ["generate_sql", "generate_sql"]
+
+
 def test_unknown_keys_in_the_reply_are_rejected():
     with pytest.raises(ValidationError):
         direct.GeneratedSql.model_validate_json(
