@@ -375,7 +375,17 @@ def save(path: Path, value: dict) -> None:
     """Writes `value` as pretty JSON. Goes through a temporary file, so a results file is never half-written."""
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, path)
+    for attempt in range(8):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError as error:
+            if attempt == 7:
+                raise PermissionError(
+                    f"Could not replace benchmark result '{path}' after 8 attempts. "
+                    "Close programs that may be holding the file open and retry."
+                ) from error
+            time.sleep(min(0.1 * (2 ** attempt), 1.0))
 
 
 def main() -> None:
