@@ -26,7 +26,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-MAX_RETRIES = 3
+MAX_RETRIES = 1
 # The rows are pasted into a prompt, and a wrong query can return a huge result.
 MAX_DATA_CHARS = 20_000
 
