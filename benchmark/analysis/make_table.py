@@ -1,9 +1,13 @@
 import json
 import glob
 import os
+import sys
 from statistics import mean
 
-ROOT = "results"  # folder containing tune_s050_c000_k10/, tune_s050_c000_k25/, ...
+ROOT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),  # benchmark/analysis
+    "..", "results", "2026-12-02_12-25-51",
+)
 
 
 def metrics(path):
@@ -14,10 +18,20 @@ def metrics(path):
     reuse = [x for x in q if x["outcome"]["path"] == "cache_reuse"]
     reuse_wrong = [x for x in reuse if not x["outcome"]["correct"]]
 
-    jev_tokens = 0
+    llm_tokens = 0  # plan generation only
+    jev_tokens = 0  # JEV only
     for x in q:
+        llm = x.get("llm") or {}
+        llm_tokens += (llm.get("input_tokens") or 0) + (llm.get("output_tokens") or 0)
+
         jev = x["cache"].get("jev") or {}
         jev_tokens += (jev.get("input_tokens") or 0) + (jev.get("output_tokens") or 0)
+
+    # Sanity check: the summary total should equal LLM + JEV.
+    # Goes to stderr so it does not pollute the LaTeX output if you redirect stdout.
+    if llm_tokens + jev_tokens != s["all_tokens"]:
+        print(f"NOTE: {path}: llm+jev={llm_tokens + jev_tokens} "
+              f"but summary all_tokens={s['all_tokens']}", file=sys.stderr)
 
     return {
         "s": r["config"]["similarity_threshold"],
@@ -28,7 +42,8 @@ def metrics(path):
         # None when nothing was reused, so it is skipped when averaging
         "prec": 100 * (len(reuse) - len(reuse_wrong)) / len(reuse) if reuse else None,
         "acc": 100 * s["correct"] / n,
-        "tokens": s["all_tokens"] + jev_tokens,
+        "llm_tokens": llm_tokens,
+        "jev_tokens": jev_tokens,
         "time": r["total_ms"] / 1000,
     }
 
@@ -38,17 +53,18 @@ def avg(values):
     return mean(values) if values else None
 
 
+KEYS = ("cached_pct", "incorrect", "prec", "acc", "llm_tokens", "jev_tokens", "time")
+
 rows = []
 for folder in sorted(glob.glob(os.path.join(ROOT, "tune_*"))):
-    files = sorted(glob.glob(os.path.join(folder, "run-*.json")))
+    files = sorted(glob.glob(os.path.join(folder, "run-*", "run-*.json")))
     if not files:
         continue
     runs = [metrics(f) for f in files]
     rows.append({
         "s": runs[0]["s"], "c": runs[0]["c"], "k": runs[0]["k"],
         "n_runs": len(runs),
-        **{key: avg([m[key] for m in runs])
-           for key in ("cached_pct", "incorrect", "prec", "acc", "tokens", "time")},
+        **{key: avg([m[key] for m in runs]) for key in KEYS},
     })
 
 rows.sort(key=lambda r: (r["s"], r["c"], r["k"]))
@@ -64,7 +80,7 @@ for r in rows:
         f'{r["s"]:.2f} & {r["c"]:.2f} & {r["k"]} & '
         f'{fmt(r["cached_pct"], ".1f")} & {fmt(r["incorrect"], ".1f")} & '
         f'{fmt(r["prec"], ".1f")} & {fmt(r["acc"], ".1f")} & '
-        f'{fmt(r["tokens"], ",.0f").replace(",", "{,}")} & '
+        f'{fmt(r["llm_tokens"], ",.0f")} & {fmt(r["jev_tokens"], ",.0f")} & '
         f'{fmt(r["time"], ".1f")} \\\\'
     )
 
