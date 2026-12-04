@@ -1,0 +1,23 @@
+McNemar on majority-vote correctness, matrix claude_ablation
+
+Ablation              runs  majority correct  accuracy
+------------------------------------------------------
+no_validation_plan       5           110/110    100.0%
+validation_plan          5            98/110     89.1%
+no_validation_direct     5            80/110     72.7%
+validation_direct        5            72/110     65.5%
+
+Pair                                        only first  only second       p  p (Holm)  p < 0.05
+-----------------------------------------------------------------------------------------------
+no_validation_plan vs validation_plan               12            0  <0.001    <0.001       yes
+no_validation_plan vs no_validation_direct          30            0  <0.001    <0.001       yes
+no_validation_plan vs validation_direct             38            0  <0.001    <0.001       yes
+validation_plan vs no_validation_direct             21            3  <0.001    <0.001       yes
+validation_plan vs validation_direct                27            1  <0.001    <0.001       yes
+no_validation_direct vs validation_direct           10            2   0.039     0.039       yes
+
+majority     a question is correct for an ablation when it passed in more than half of its runs
+only first   questions only the first ablation of the pair gets right (b)
+only second  questions only the second ablation of the pair gets right (c)
+p            exact two-sided McNemar test: is b versus c different from a fair coin?
+p (Holm)     p adjusted for testing every pair of this matrix
