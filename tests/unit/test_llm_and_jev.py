@@ -111,9 +111,13 @@ def test_prompt_llm_raises_on_an_api_error(monkeypatch):
         llm.prompt_llm("question")
 
 
-def test_strip_code_fences():
-    assert llm.strip_code_fences('```json\n{"a": 1}\n```') == '{"a": 1}'
-    assert llm.strip_code_fences(' {"a": 1} ') == '{"a": 1}'
+def test_extract_json():
+    assert llm.extract_json('```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert llm.extract_json(' {"a": 1} ') == '{"a": 1}'
+    # Claude sometimes writes its reasoning before the object.
+    assert llm.extract_json('The user asks for one value.\n{"a": 1}') == '{"a": 1}'
+    # ... or repeats the object after it.
+    assert llm.extract_json('{"a": 1}\n{"a": 1}') == '{"a": 1}'
 
 
 # ---- Jev ----

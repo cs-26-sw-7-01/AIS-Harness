@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from src.core.db import TABLE_METADATA, query_db
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm, extract_json
 
 import logging
 
@@ -144,7 +144,7 @@ def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
             "Correct the output accordingly:\n- " + "\n- ".join(errors) + "\n"
         )
     reply = prompt_llm(question, instruction, purpose="decompose_question")
-    return DecomposedQuestion.model_validate_json(strip_code_fences(reply))
+    return DecomposedQuestion.model_validate_json(extract_json(reply))
 
 
 def check_sql(question: str, decomposed: str, sql: str) -> str | None:
@@ -158,7 +158,7 @@ def check_sql(question: str, decomposed: str, sql: str) -> str | None:
         user_input=question, structured_user_input=decomposed, sql_query=sql, table_metadata=TABLE_METADATA
     )
     reply = prompt_llm(question, instruction, purpose="validate_sql")
-    checked = CheckedSql.model_validate_json(strip_code_fences(reply))
+    checked = CheckedSql.model_validate_json(extract_json(reply))
 
     validated_sql = one_line(checked.validated_sql)
     if not validated_sql:
@@ -182,7 +182,7 @@ def check_semantics(question: str, decomposed: str, sql: str, rows: list[dict]) 
         sql_data=json.dumps(rows, default=str)[:MAX_DATA_CHARS], sql_query=sql,
     )
     reply = prompt_llm(question, instruction, purpose="validate_semantics")
-    return SemanticsVerdict.model_validate_json(strip_code_fences(reply))
+    return SemanticsVerdict.model_validate_json(extract_json(reply))
 
 
 # ---- The LLM instructions ----

@@ -140,8 +140,8 @@ TABLE_METADATA = """
         Class B transponder. Base stations, aids to navigation, SAR aircraft and emergency beacons
         were removed.
         A UNION ALL view over daily public tables named "aisdk-YYYY-MM-DD".
-        The data contains duplicate rows for the same vessel and timestamp, so results should be
-        deduplicated per vessel.
+        A vessel can have several rows for the same timestamp. List each vessel once
+        (deduplicate per vessel), but count position reports as rows.
 
         Columns:
         - ts_raw                  TIMESTAMP (no time zone)  When the position report was recorded
