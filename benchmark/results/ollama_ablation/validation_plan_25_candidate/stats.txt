@@ -1,0 +1,196 @@
+Run 2026-12-03T15:01:51.608380+01:00 (pooled over 5 runs)
+Config: qdrant_collection=sql_queries_marc, similarity_threshold=0.65, candidate_limit=25, jev_timeout_secs=30, jev_min_confidence=0.7, validate=True, sql_generation=plan, cache=True, origin=False
+LLM: gemma4:e4b   Jev: jev-latest
+
+Questions 550: 379 correct, 26 wrong, 145 failed
+Cache: 510 Qdrant hits, 188 Jev hits, 201 templates stored
+LLM calls 1037, validation retries 4
+Tokens: input 3,728,822, output 563,954, all 4,292,776
+
+Time per question: mean 23,266 ms, p50 17,298 ms, p95 52,781 ms, max 108,690 ms
+Inside LLM calls: 97% of all time.  Inside DB queries: 1%.
+
+Stage                       n    mean ms     p50 ms     p95 ms     max ms      share     in LLM      in DB
+----------------------------------------------------------------------------------------------------------
+embed_question            550         93         81        114        863       0.4%         0%         0%
+qdrant_search             550         47         29         92        125       0.2%         0%         0%
+jev                       510        186        186        229        436       0.7%         0%         0%
+template_resolve          189        299         26         82     20,080       0.4%        87%         5%
+plan_generation           362     17,291     16,689     21,786     51,434      48.9%       100%         0%
+plan_resolve              217         54         35        163        204       0.1%         0%        37%
+validation                212     29,293     26,517     46,412     91,849      48.5%        99%         1%
+db_query                  188        265         69        343      6,489       0.4%         0%       100%
+store_embed               199         85         79         93        754       0.1%         0%         0%
+store_insert              201         95         92        112        135       0.1%         0%         0%
+answer                    389          0          0          0          0       0.0%         0%         0%
+unaccounted               550          2          1          3         11       0.0%          -          -
+
+Path                      n    mean ms     p50 ms     p95 ms     max ms   accuracy  LLM calls
+---------------------------------------------------------------------------------------------
+Cache reuse             188        775        418      3,069     15,600        96%        0.0
+Cache fallback            1     99,406     99,406     99,406     99,406         0%        5.0
+Generated               200     45,309     43,739     54,972     89,060       100%        4.1
+Unanswerable             16     59,691     61,467    104,118    108,690         0%        4.4
+Failed                  145     17,479     16,967     22,336     38,450          -        1.0
+
+LLM call                      n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------
+generate_plan               378     17,286     16,778     21,652     51,434  6,534,225
+decompose_question          222      7,697      7,506     10,662     14,657  1,708,771
+validate_sql                222      8,397      7,636     12,832     19,923  1,864,126
+validate_semantics          211     10,836     10,143     16,325     22,535  2,286,296
+extract_parameters            4     12,328     11,251     19,278     20,003     49,312
+
+DB query                            n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------------
+query                             399        313         70        745      6,753    124,842
+validate_vessel_mmsi               64         70         69         74         95      4,510
+validate_vessel_callsign           19         72         70         76         94      1,362
+validate_vessel_imo                19         73         69         94        131      1,387
+
+Failures:
+  q001 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q004 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q006 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q008 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q012 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q013 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q015 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q016 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q017 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q019 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q020 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q021 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q022 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q025 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q030 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q031 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q045 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q048 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q051 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q053 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q061 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q065 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q066 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q083 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q090 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q094 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q095 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q105 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q107 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q002 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q005 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q006 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q007 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q008 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q012 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q014 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q016 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q018 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q019 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q025 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q027 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q028 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q029 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q030 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q031 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q032 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q035 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q040 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q044 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q046 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q048 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q055 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q056 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q074 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q078 in plan_generation: plan_generation: 2 validation errors for GeneratedPlan
+  q089 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q099 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q101 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q102 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q103 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q104 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q105 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q106 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q107 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q007 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q008 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q010 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q011 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q012 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q013 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q016 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q017 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q019 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q020 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q021 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q029 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q031 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q034 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q040 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q044 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q046 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q048 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q049 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q051 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q054 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q058 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q061 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q073 in plan_generation: plan_generation: 2 validation errors for GeneratedPlan
+  q074 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q089 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q100 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q101 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q104 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q105 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q108 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q001 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q002 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q005 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q008 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q017 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q019 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q020 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q021 in plan_generation: plan_generation: 2 validation errors for GeneratedPlan
+  q027 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q031 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q033 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q035 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q037 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q047 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q053 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q058 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q063 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q064 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q093 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q095 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q002 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q003 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q012 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q014 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q015 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q019 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q020 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q023 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q029 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q030 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q039 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q046 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q047 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q048 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q049 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q050 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q056 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q058 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q060 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q080 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q093 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q100 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q101 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q102 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q103 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q104 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q107 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q108 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q109 in plan_generation: plan_generation: 1 validation error for GeneratedPlan
+  q110 in plan_generation: plan_generation: 1 validation error for GeneratedPlan

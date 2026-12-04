@@ -1,0 +1,47 @@
+Benchmark matrix ollama_ablation
+Code: commit ceba44eddb81 with uncommitted changes. Golden set: golden_sample.json sha256 4dc303e9ac8b (only the first 110 questions).
+LLM: ollama gemma4:e4b. Jev: jev-latest.
+Isolation: The Qdrant collection is deleted and recreated empty before every (ablation, run).
+
+Ablation                           runs  accuracy        95% CI  vs validation_direct_25_candidate         95% CI       p  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  Jev calls/q
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+validation_direct_25_candidate        5     51.3%  [48.8, 53.7]                          reference              -       -    0.5%         38.4%  22.5%    23487      19425         2.09         0.91
+no_validation_direct_25_candidate     5     51.6%  [48.1, 55.2]                            +0.4 pp   [-2.9, +3.6]   0.875    0.9%         33.8%  26.2%    10492      10623         0.74         0.93
+no_validation_plan_25_candidate       5     68.2%  [60.1, 76.3]                           +16.9 pp  [+7.8, +26.0]  <0.001   28.7%          0.7%  33.6%    12047      16039         0.67         0.93
+validation_plan_25_candidate          5     68.9%  [61.2, 76.6]                           +17.6 pp  [+8.5, +26.7]  <0.001   26.4%          2.9%  34.2%    23266      17298         1.89         0.93
+
+accuracy     share of questions whose returned rows equal expected_data exactly; errors count as failures
+95% CI       Student's t interval over the per-run accuracies, needs at least 2 runs
+vs validation_direct_25_candidate accuracy minus the reference's, in percentage points. Interval and two-sided p come from a
+             paired bootstrap over questions on each question's pass rate across runs (10000 resamples)
+errors       questions where the pipeline returned an error
+unanswerable questions the pipeline declined to answer (unknown value, or validation never passed)
+reuse        questions answered from a stored template
+LLM calls/q  chat-completion calls per question; Jev is counted separately
+
+Accuracy by static or time-dependent  questions  validation_direct_25_candidate  no_validation_direct_25_candidate  no_validation_plan_25_candidate  validation_plan_25_candidate
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+static                                       71                           75.8%                              79.2%                            67.6%                         66.8%
+time-dependent                               39                            6.7%                               1.5%                            69.2%                         72.8%
+
+Accuracy by lookup key  questions  validation_direct_25_candidate  no_validation_direct_25_candidate  no_validation_plan_25_candidate  validation_plan_25_candidate
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
+call sign                       6                           56.7%                              60.0%                            50.0%                         60.0%
+imo                             6                           26.7%                              40.0%                            76.7%                         63.3%
+mmsi                           19                           58.9%                              61.1%                            57.9%                         63.2%
+name                           69                           58.0%                              56.2%                            73.9%                         74.5%
+zone                           10                            2.0%                               4.0%                            54.0%                         50.0%
+
+Accuracy by requested data  questions  validation_direct_25_candidate  no_validation_direct_25_candidate  no_validation_plan_25_candidate  validation_plan_25_candidate
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+classification                     20                           82.0%                              87.0%                            71.0%                         66.0%
+classification + identity           1                          100.0%                             100.0%                            20.0%                         20.0%
+count                               8                            2.5%                               5.0%                            47.5%                         45.0%
+dimensions                         17                           89.4%                              88.2%                            60.0%                         54.1%
+identity                           33                           64.2%                              69.1%                            70.9%                         75.2%
+identity + motion                   2                            0.0%                               0.0%                            80.0%                         70.0%
+motion                              8                            0.0%                               0.0%                            67.5%                         70.0%
+motion + status                     2                            0.0%                               0.0%                           100.0%                         60.0%
+position                            5                            0.0%                               4.0%                            60.0%                         88.0%
+status                              4                           35.0%                               0.0%                           100.0%                         75.0%
+voyage                             10                           10.0%                               0.0%                            72.0%                         92.0%

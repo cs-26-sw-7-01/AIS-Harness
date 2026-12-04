@@ -1,0 +1,51 @@
+Run 2026-12-03T15:46:23.870699+01:00 (pooled over 5 runs)
+Config: qdrant_collection=sql_queries_marc, similarity_threshold=0.65, candidate_limit=25, jev_timeout_secs=30, jev_min_confidence=0.7, validate=False, sql_generation=direct, cache=True, origin=False
+LLM: gemma4:e4b   Jev: jev-latest
+
+Questions 550: 284 correct, 261 wrong, 5 failed
+Cache: 509 Qdrant hits, 144 Jev hits, 215 templates stored
+LLM calls 406, validation retries 0
+Tokens: input 1,783,287, output 329,292, all 2,112,579
+
+Time per question: mean 10,492 ms, p50 10,623 ms, p95 23,454 ms, max 38,781 ms
+Inside LLM calls: 93% of all time.  Inside DB queries: 3%.
+
+Stage                       n    mean ms     p50 ms     p95 ms     max ms      share     in LLM      in DB
+----------------------------------------------------------------------------------------------------------
+embed_question            550         89         79        100      1,041       0.8%         0%         0%
+qdrant_search             550         48         28         92        114       0.5%         0%         0%
+jev                       509        190        186        238        907       1.7%         0%         0%
+template_resolve          144         37         22         72        111       0.1%         0%        57%
+sql_generation            406     13,224     11,657     23,358     38,390      93.0%       100%         0%
+sql_resolve               404         29         29         76        191       0.2%         0%        47%
+db_query                  362        484         69      1,215     20,237       3.0%         0%       100%
+store_embed               215         77         75         92        120       0.3%         0%         0%
+store_insert              215         87         86        100        121       0.3%         0%         0%
+answer                    359          4          0         24        219       0.0%         0%         0%
+unaccounted               550          1          1          2         13       0.0%          -          -
+
+Path                    n    mean ms     p50 ms     p95 ms     max ms   accuracy  LLM calls
+-------------------------------------------------------------------------------------------
+Cache reuse           144        541        410        507      7,829        84%        0.0
+Generated             215     12,024     10,632     21,205     32,388        76%        1.0
+Unanswerable          186     16,294     15,309     25,921     38,781         0%        1.0
+Failed                  5     15,427     16,130     20,361     20,668          -        1.0
+
+LLM call                n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------
+generate_sql          406     13,224     11,657     23,358     38,390  5,369,016
+
+DB query                            n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------------
+query                             362        484         69      1,212     20,237    175,141
+validate_vessel_mmsi               72         72         69         93        111      5,148
+validate_vessel_callsign           26         78         69        110        134      2,025
+validate_vessel_imo                15         83         70        110        111      1,242
+load_cargo_types                    1         76         76         76         76         76
+
+Failures:
+  q018 in sql_generation: sql_generation: 1 validation error for GeneratedSql
+  q024 in sql_generation: sql_generation: 1 validation error for GeneratedSql
+  q087 in db_query: db_query: invalid input syntax for type interval: "2026-09-08T20:00:00"
+  q110 in db_query: db_query: column reference "longitude" is ambiguous
+  q084 in db_query: db_query: function date_trunc(unknown, unknown) is not unique

@@ -24,6 +24,7 @@ import results
 METRICS = [
     ("accuracy", "accuracy", "percent"),
     ("error_rate", "errors", "percent"),
+    ("unanswerable_rate", "unanswerable", "percent"),
     ("cache_reuse_rate", "reuse", "percent"),
     ("latency_mean_ms", "mean ms", "number"),
     ("latency_median_ms", "median ms", "number"),
@@ -45,6 +46,7 @@ def run_metrics(data):
     return {
         "accuracy": share(questions, lambda q: q["outcome"]["passed"]),
         "error_rate": share(questions, lambda q: q["outcome"]["status"] == "error"),
+        "unanswerable_rate": share(questions, lambda q: q["outcome"]["path"] == "unanswerable"),
         "cache_reuse_rate": share(questions, lambda q: q["outcome"]["path"] == "cache_reuse"),
         "latency_mean_ms": statistics.fmean(latencies),
         "latency_median_ms": statistics.median(latencies),

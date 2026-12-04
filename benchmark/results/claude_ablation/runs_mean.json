@@ -1,0 +1,486 @@
+{
+  "no_validation_direct": {
+    "runs": 5,
+    "mean": {
+      "accuracy": {
+        "mean": 0.7109090909090908,
+        "std": 0.01626231256363484,
+        "min": 0.7,
+        "max": 0.7363636363636363
+      },
+      "error_rate": {
+        "mean": 0.0018181818181818182,
+        "std": 0.0040655781409087086,
+        "min": 0.0,
+        "max": 0.00909090909090909
+      },
+      "unanswerable_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "cache_reuse_rate": {
+        "mean": 0.21454545454545454,
+        "std": 0.024562283792920532,
+        "min": 0.18181818181818182,
+        "max": 0.24545454545454545
+      },
+      "latency_mean_ms": {
+        "mean": 2904.958727272727,
+        "std": 88.57915396986208,
+        "min": 2755.092727272727,
+        "max": 2982.4754545454543
+      },
+      "latency_median_ms": {
+        "mean": 2319.9,
+        "std": 83.42835998627817,
+        "min": 2180.7,
+        "max": 2400.55
+      },
+      "llm_calls_per_question": {
+        "mean": 0.8981818181818182,
+        "std": 0.029737140425083877,
+        "min": 0.8545454545454545,
+        "max": 0.9272727272727272
+      },
+      "tokens_per_question": {
+        "mean": 5761.132727272727,
+        "std": 130.47339214510825,
+        "min": 5566.945454545455,
+        "max": 5892.936363636363
+      },
+      "run_seconds": {
+        "mean": 320.7377066,
+        "std": 9.749386546180205,
+        "min": 304.26415000000003,
+        "max": 329.343504
+      }
+    },
+    "per_run": [
+      {
+        "run": "run-01",
+        "accuracy": 0.7181818181818181,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.22727272727272727,
+        "latency_mean_ms": 2755.092727272727,
+        "latency_median_ms": 2337.2,
+        "llm_calls_per_question": 0.8545454545454545,
+        "tokens_per_question": 5566.945454545455,
+        "run_seconds": 304.26415000000003
+      },
+      {
+        "run": "run-02",
+        "accuracy": 0.7,
+        "error_rate": 0.00909090909090909,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.18181818181818182,
+        "latency_mean_ms": 2911.9963636363636,
+        "latency_median_ms": 2360.65,
+        "llm_calls_per_question": 0.9272727272727272,
+        "tokens_per_question": 5892.936363636363,
+        "run_seconds": 321.50122999999996
+      },
+      {
+        "run": "run-03",
+        "accuracy": 0.7,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.21818181818181817,
+        "latency_mean_ms": 2918.4563636363637,
+        "latency_median_ms": 2320.3999999999996,
+        "llm_calls_per_question": 0.9181818181818182,
+        "tokens_per_question": 5822.390909090909,
+        "run_seconds": 322.174844
+      },
+      {
+        "run": "run-04",
+        "accuracy": 0.7363636363636363,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.24545454545454545,
+        "latency_mean_ms": 2956.7727272727275,
+        "latency_median_ms": 2400.55,
+        "llm_calls_per_question": 0.8818181818181818,
+        "tokens_per_question": 5693.654545454546,
+        "run_seconds": 326.404805
+      },
+      {
+        "run": "run-05",
+        "accuracy": 0.7,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.2,
+        "latency_mean_ms": 2982.4754545454543,
+        "latency_median_ms": 2180.7,
+        "llm_calls_per_question": 0.9090909090909091,
+        "tokens_per_question": 5829.736363636363,
+        "run_seconds": 329.343504
+      }
+    ]
+  },
+  "no_validation_plan": {
+    "runs": 5,
+    "mean": {
+      "accuracy": {
+        "mean": 0.9981818181818183,
+        "std": 0.004065578140908685,
+        "min": 0.990909090909091,
+        "max": 1.0
+      },
+      "error_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "unanswerable_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "cache_reuse_rate": {
+        "mean": 0.4254545454545454,
+        "std": 0.007606000241218871,
+        "min": 0.41818181818181815,
+        "max": 0.43636363636363634
+      },
+      "latency_mean_ms": {
+        "mean": 2134.5974545454546,
+        "std": 40.45801267266468,
+        "min": 2084.4590909090907,
+        "max": 2182.8545454545456
+      },
+      "latency_median_ms": {
+        "mean": 2219.88,
+        "std": 15.215395164109156,
+        "min": 2194.55,
+        "max": 2231.6
+      },
+      "llm_calls_per_question": {
+        "mean": 0.5745454545454545,
+        "std": 0.007606000241218864,
+        "min": 0.5636363636363636,
+        "max": 0.5818181818181818
+      },
+      "tokens_per_question": {
+        "mean": 6305.2127272727275,
+        "std": 63.546487376181595,
+        "min": 6218.190909090909,
+        "max": 6372.454545454545
+      },
+      "run_seconds": {
+        "mean": 235.79563160000004,
+        "std": 4.538435780528832,
+        "min": 230.163707,
+        "max": 241.12037
+      }
+    },
+    "per_run": [
+      {
+        "run": "run-01",
+        "accuracy": 1.0,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.41818181818181815,
+        "latency_mean_ms": 2167.7445454545455,
+        "latency_median_ms": 2229.5,
+        "llm_calls_per_question": 0.5818181818181818,
+        "tokens_per_question": 6362.809090909091,
+        "run_seconds": 239.619988
+      },
+      {
+        "run": "run-02",
+        "accuracy": 1.0,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.42727272727272725,
+        "latency_mean_ms": 2111.3063636363636,
+        "latency_median_ms": 2194.55,
+        "llm_calls_per_question": 0.5727272727272728,
+        "tokens_per_question": 6289.909090909091,
+        "run_seconds": 233.168934
+      },
+      {
+        "run": "run-03",
+        "accuracy": 0.990909090909091,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.43636363636363634,
+        "latency_mean_ms": 2084.4590909090907,
+        "latency_median_ms": 2226.7,
+        "llm_calls_per_question": 0.5636363636363636,
+        "tokens_per_question": 6218.190909090909,
+        "run_seconds": 230.163707
+      },
+      {
+        "run": "run-04",
+        "accuracy": 1.0,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.42727272727272725,
+        "latency_mean_ms": 2182.8545454545456,
+        "latency_median_ms": 2217.05,
+        "llm_calls_per_question": 0.5727272727272728,
+        "tokens_per_question": 6282.7,
+        "run_seconds": 241.12037
+      },
+      {
+        "run": "run-05",
+        "accuracy": 1.0,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.0,
+        "cache_reuse_rate": 0.41818181818181815,
+        "latency_mean_ms": 2126.6227272727274,
+        "latency_median_ms": 2231.6,
+        "llm_calls_per_question": 0.5818181818181818,
+        "tokens_per_question": 6372.454545454545,
+        "run_seconds": 234.90515900000003
+      }
+    ]
+  },
+  "validation_direct": {
+    "runs": 5,
+    "mean": {
+      "accuracy": {
+        "mean": 0.6545454545454545,
+        "std": 0.028020063649858984,
+        "min": 0.6181818181818182,
+        "max": 0.6909090909090909
+      },
+      "error_rate": {
+        "mean": 0.007272727272727273,
+        "std": 0.0040655781409087086,
+        "min": 0.0,
+        "max": 0.00909090909090909
+      },
+      "unanswerable_rate": {
+        "mean": 0.06,
+        "std": 0.017721444263289025,
+        "min": 0.03636363636363636,
+        "max": 0.08181818181818182
+      },
+      "cache_reuse_rate": {
+        "mean": 0.20727272727272728,
+        "std": 0.01863081957447199,
+        "min": 0.19090909090909092,
+        "max": 0.23636363636363636
+      },
+      "latency_mean_ms": {
+        "mean": 9971.862909090909,
+        "std": 692.4226327905368,
+        "min": 9126.555454545454,
+        "max": 10828.836363636363
+      },
+      "latency_median_ms": {
+        "mean": 7925.0,
+        "std": 458.6430570171097,
+        "min": 7384.5,
+        "max": 8409.3
+      },
+      "llm_calls_per_question": {
+        "mean": 3.7745454545454544,
+        "std": 0.23172012186263202,
+        "min": 3.4909090909090907,
+        "max": 4.036363636363636
+      },
+      "tokens_per_question": {
+        "mean": 12989.283636363636,
+        "std": 750.6875077372259,
+        "min": 12053.618181818181,
+        "max": 13811.072727272727
+      },
+      "run_seconds": {
+        "mean": 1098.3296420000001,
+        "std": 76.15518221175898,
+        "min": 1005.3603340000001,
+        "max": 1192.579515
+      }
+    },
+    "per_run": [
+      {
+        "run": "run-01",
+        "accuracy": 0.6181818181818182,
+        "error_rate": 0.00909090909090909,
+        "unanswerable_rate": 0.05454545454545454,
+        "cache_reuse_rate": 0.19090909090909092,
+        "latency_mean_ms": 9645.230909090908,
+        "latency_median_ms": 7564.5,
+        "llm_calls_per_question": 3.6818181818181817,
+        "tokens_per_question": 12734.254545454545,
+        "run_seconds": 1062.3714420000001
+      },
+      {
+        "run": "run-02",
+        "accuracy": 0.6454545454545455,
+        "error_rate": 0.00909090909090909,
+        "unanswerable_rate": 0.05454545454545454,
+        "cache_reuse_rate": 0.23636363636363636,
+        "latency_mean_ms": 9126.555454545454,
+        "latency_median_ms": 7384.5,
+        "llm_calls_per_question": 3.4909090909090907,
+        "tokens_per_question": 12053.618181818181,
+        "run_seconds": 1005.3603340000001
+      },
+      {
+        "run": "run-03",
+        "accuracy": 0.6727272727272727,
+        "error_rate": 0.00909090909090909,
+        "unanswerable_rate": 0.07272727272727272,
+        "cache_reuse_rate": 0.19090909090909092,
+        "latency_mean_ms": 10524.667272727273,
+        "latency_median_ms": 8354.65,
+        "llm_calls_per_question": 4.036363636363636,
+        "tokens_per_question": 13811.072727272727,
+        "run_seconds": 1159.130253
+      },
+      {
+        "run": "run-04",
+        "accuracy": 0.6909090909090909,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.03636363636363636,
+        "cache_reuse_rate": 0.20909090909090908,
+        "latency_mean_ms": 9734.024545454546,
+        "latency_median_ms": 8409.3,
+        "llm_calls_per_question": 3.672727272727273,
+        "tokens_per_question": 12639.772727272728,
+        "run_seconds": 1072.206666
+      },
+      {
+        "run": "run-05",
+        "accuracy": 0.6454545454545455,
+        "error_rate": 0.00909090909090909,
+        "unanswerable_rate": 0.08181818181818182,
+        "cache_reuse_rate": 0.20909090909090908,
+        "latency_mean_ms": 10828.836363636363,
+        "latency_median_ms": 7912.05,
+        "llm_calls_per_question": 3.9909090909090907,
+        "tokens_per_question": 13707.7,
+        "run_seconds": 1192.579515
+      }
+    ]
+  },
+  "validation_plan": {
+    "runs": 5,
+    "mean": {
+      "accuracy": {
+        "mean": 0.8927272727272728,
+        "std": 0.020730462274529807,
+        "min": 0.8727272727272727,
+        "max": 0.9181818181818182
+      },
+      "error_rate": {
+        "mean": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "unanswerable_rate": {
+        "mean": 0.09818181818181818,
+        "std": 0.016262312563634834,
+        "min": 0.08181818181818182,
+        "max": 0.11818181818181818
+      },
+      "cache_reuse_rate": {
+        "mean": 0.41090909090909095,
+        "std": 0.009958591954639356,
+        "min": 0.4,
+        "max": 0.41818181818181815
+      },
+      "latency_mean_ms": {
+        "mean": 8331.971272727274,
+        "std": 538.9654479137564,
+        "min": 7616.564545454546,
+        "max": 9077.252727272727
+      },
+      "latency_median_ms": {
+        "mean": 7333.670000000001,
+        "std": 172.90184209545035,
+        "min": 7151.3,
+        "max": 7569.200000000001
+      },
+      "llm_calls_per_question": {
+        "mean": 2.8636363636363638,
+        "std": 0.12547430674402052,
+        "min": 2.7545454545454544,
+        "max": 3.036363636363636
+      },
+      "tokens_per_question": {
+        "mean": 12814.72,
+        "std": 472.3309562230826,
+        "min": 12425.89090909091,
+        "max": 13501.00909090909
+      },
+      "run_seconds": {
+        "mean": 917.807673,
+        "std": 59.73634854642363,
+        "min": 838.770385,
+        "max": 1000.8098419999999
+      }
+    },
+    "per_run": [
+      {
+        "run": "run-01",
+        "accuracy": 0.9090909090909091,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.08181818181818182,
+        "cache_reuse_rate": 0.41818181818181815,
+        "latency_mean_ms": 8161.618181818182,
+        "latency_median_ms": 7151.3,
+        "llm_calls_per_question": 2.7545454545454544,
+        "tokens_per_question": 12425.89090909091,
+        "run_seconds": 898.976826
+      },
+      {
+        "run": "run-02",
+        "accuracy": 0.9181818181818182,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.08181818181818182,
+        "cache_reuse_rate": 0.4,
+        "latency_mean_ms": 7616.564545454546,
+        "latency_median_ms": 7195.85,
+        "llm_calls_per_question": 2.7636363636363637,
+        "tokens_per_question": 12438.727272727272,
+        "run_seconds": 838.770385
+      },
+      {
+        "run": "run-03",
+        "accuracy": 0.8727272727272727,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.10909090909090909,
+        "cache_reuse_rate": 0.41818181818181815,
+        "latency_mean_ms": 8569.238181818182,
+        "latency_median_ms": 7440.3,
+        "llm_calls_per_question": 2.9545454545454546,
+        "tokens_per_question": 13104.736363636364,
+        "run_seconds": 943.576047
+      },
+      {
+        "run": "run-04",
+        "accuracy": 0.8727272727272727,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.11818181818181818,
+        "cache_reuse_rate": 0.4,
+        "latency_mean_ms": 9077.252727272727,
+        "latency_median_ms": 7569.200000000001,
+        "llm_calls_per_question": 3.036363636363636,
+        "tokens_per_question": 13501.00909090909,
+        "run_seconds": 1000.8098419999999
+      },
+      {
+        "run": "run-05",
+        "accuracy": 0.8909090909090909,
+        "error_rate": 0.0,
+        "unanswerable_rate": 0.1,
+        "cache_reuse_rate": 0.41818181818181815,
+        "latency_mean_ms": 8235.182727272728,
+        "latency_median_ms": 7311.700000000001,
+        "llm_calls_per_question": 2.809090909090909,
+        "tokens_per_question": 12603.236363636364,
+        "run_seconds": 906.905265
+      }
+    ]
+  }
+}

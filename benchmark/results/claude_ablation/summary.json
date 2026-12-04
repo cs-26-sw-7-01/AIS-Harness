@@ -1,0 +1,376 @@
+{
+  "generated_at": "2026-12-04T10:32:34.794640+01:00",
+  "reference": "no_validation_direct",
+  "bootstrap_resamples": 10000,
+  "bootstrap_seed": 1592598566,
+  "warnings": [
+    "10 runs were made with a different version of the golden set than the one in the repository now"
+  ],
+  "ablations": [
+    {
+      "name": "no_validation_direct",
+      "config": {
+        "qdrant_collection": "luke",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": false,
+        "sql_generation": "direct",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.7181818181818181,
+        0.7,
+        0.7,
+        0.7363636363636363,
+        0.7
+      ],
+      "accuracy_mean": 0.7109090909090909,
+      "accuracy_ci95": [
+        0.6907167628712888,
+        0.7311014189468931
+      ],
+      "error_rate": 0.0018181818181818182,
+      "unanswerable_rate": 0.0,
+      "cache_reuse_rate": 0.21454545454545454,
+      "latency_mean_ms": 2904.958727272727,
+      "latency_median_ms": 2338.45,
+      "llm_calls_per_question": 0.8981818181818182,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": null
+    },
+    {
+      "name": "no_validation_plan",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": false,
+        "sql_generation": "plan",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        1.0,
+        1.0,
+        0.990909090909091,
+        1.0,
+        1.0
+      ],
+      "accuracy_mean": 0.9981818181818183,
+      "accuracy_ci95": [
+        0.9931337361723678,
+        1.0
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.0,
+      "cache_reuse_rate": 0.4254545454545455,
+      "latency_mean_ms": 2134.5974545454546,
+      "latency_median_ms": 2221.5,
+      "llm_calls_per_question": 0.5745454545454546,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": 0.2872727272727273,
+        "ci95": [
+          0.21272727272727274,
+          0.36727272727272725
+        ],
+        "p_value": 9.999000099990002e-05
+      }
+    },
+    {
+      "name": "validation_direct",
+      "config": {
+        "qdrant_collection": "luke",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": true,
+        "sql_generation": "direct",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.6181818181818182,
+        0.6454545454545455,
+        0.6727272727272727,
+        0.6909090909090909,
+        0.6454545454545455
+      ],
+      "accuracy_mean": 0.6545454545454545,
+      "accuracy_ci95": [
+        0.6197539502840467,
+        0.6893369588068624
+      ],
+      "error_rate": 0.007272727272727273,
+      "unanswerable_rate": 0.06,
+      "cache_reuse_rate": 0.20727272727272728,
+      "latency_mean_ms": 9971.862909090909,
+      "latency_median_ms": 7920.1,
+      "llm_calls_per_question": 3.7745454545454544,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": -0.05636363636363636,
+        "ci95": [
+          -0.09636363636363635,
+          -0.019999999999999997
+        ],
+        "p_value": 0.005599440055994401
+      }
+    },
+    {
+      "name": "validation_plan",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": true,
+        "sql_generation": "plan",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.9090909090909091,
+        0.9181818181818182,
+        0.8727272727272727,
+        0.8727272727272727,
+        0.8909090909090909
+      ],
+      "accuracy_mean": 0.8927272727272726,
+      "accuracy_ci95": [
+        0.8669870040548676,
+        0.9184675413996776
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.09818181818181818,
+      "cache_reuse_rate": 0.4109090909090909,
+      "latency_mean_ms": 8331.97127272727,
+      "latency_median_ms": 7353.85,
+      "llm_calls_per_question": 2.8636363636363638,
+      "jev_calls_per_question": 0.9454545454545454,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": 0.18181818181818182,
+        "ci95": [
+          0.10909090909090911,
+          0.2581818181818182
+        ],
+        "p_value": 9.999000099990002e-05
+      }
+    }
+  ],
+  "categories": [
+    {
+      "by": "static or time-dependent",
+      "categories": [
+        {
+          "category": "static",
+          "questions": 71,
+          "accuracy": {
+            "no_validation_direct": 0.6732394366197183,
+            "no_validation_plan": 0.9971830985915493,
+            "validation_direct": 0.6338028169014085,
+            "validation_plan": 0.9859154929577465
+          }
+        },
+        {
+          "category": "time-dependent",
+          "questions": 39,
+          "accuracy": {
+            "no_validation_direct": 0.7794871794871795,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.6923076923076923,
+            "validation_plan": 0.7230769230769231
+          }
+        }
+      ]
+    },
+    {
+      "by": "lookup key",
+      "categories": [
+        {
+          "category": "call sign",
+          "questions": 6,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "imo",
+          "questions": 6,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "mmsi",
+          "questions": 19,
+          "accuracy": {
+            "no_validation_direct": 0.9684210526315788,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.9052631578947368,
+            "validation_plan": 0.9263157894736841
+          }
+        },
+        {
+          "category": "name",
+          "questions": 69,
+          "accuracy": {
+            "no_validation_direct": 0.6637681159420289,
+            "no_validation_plan": 0.9971014492753623,
+            "validation_direct": 0.5913043478260869,
+            "validation_plan": 0.9652173913043477
+          }
+        },
+        {
+          "category": "zone",
+          "questions": 10,
+          "accuracy": {
+            "no_validation_direct": 0.2,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.2,
+            "validation_plan": 0.2
+          }
+        }
+      ]
+    },
+    {
+      "by": "requested data",
+      "categories": [
+        {
+          "category": "classification",
+          "questions": 20,
+          "accuracy": {
+            "no_validation_direct": 0.42000000000000004,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.32000000000000006,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "classification + identity",
+          "questions": 1,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "count",
+          "questions": 8,
+          "accuracy": {
+            "no_validation_direct": 0.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.0,
+            "validation_plan": 0.0
+          }
+        },
+        {
+          "category": "dimensions",
+          "questions": 17,
+          "accuracy": {
+            "no_validation_direct": 0.3764705882352941,
+            "no_validation_plan": 0.9882352941176471,
+            "validation_direct": 0.32941176470588235,
+            "validation_plan": 0.9411764705882353
+          }
+        },
+        {
+          "category": "identity",
+          "questions": 33,
+          "accuracy": {
+            "no_validation_direct": 0.9696969696969697,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.9696969696969697,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "identity + motion",
+          "questions": 2,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "motion",
+          "questions": 8,
+          "accuracy": {
+            "no_validation_direct": 0.925,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.75,
+            "validation_plan": 0.8
+          }
+        },
+        {
+          "category": "motion + status",
+          "questions": 2,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "position",
+          "questions": 5,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 1.0,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "status",
+          "questions": 4,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.6,
+            "validation_plan": 1.0
+          }
+        },
+        {
+          "category": "voyage",
+          "questions": 10,
+          "accuracy": {
+            "no_validation_direct": 1.0,
+            "no_validation_plan": 1.0,
+            "validation_direct": 0.96,
+            "validation_plan": 0.8800000000000001
+          }
+        }
+      ]
+    }
+  ]
+}

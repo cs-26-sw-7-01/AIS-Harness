@@ -1,0 +1,57 @@
+Mean over runs: benchmark/results/claude_ablation
+
+ablation              runs  accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+--------------------  ----  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+no_validation_direct  5     71.1%     0.2%    0.0%          21.5%  2,905    2,320      0.90         5,761     321
+no_validation_plan    5     99.8%     0.0%    0.0%          42.5%  2,135    2,220      0.57         6,305     236
+validation_direct     5     65.5%     0.7%    6.0%          20.7%  9,972    7,925      3.77         12,989    1,098
+validation_plan       5     89.3%     0.0%    9.8%          41.1%  8,332    7,334      2.86         12,815    918
+
+Standard deviation over runs (- with a single run):
+
+ablation              runs  accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+--------------------  ----  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+no_validation_direct  5     1.6%      0.4%    0.0%          2.5%   89       83         0.03         130       10
+no_validation_plan    5     0.4%      0.0%    0.0%          0.8%   40       15         0.01         64        5
+validation_direct     5     2.8%      0.4%    1.8%          1.9%   692      459        0.23         751       76
+validation_plan       5     2.1%      0.0%    1.6%          1.0%   539      173        0.13         472       60
+
+no_validation_direct, per run:
+
+run     accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+------  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+run-01  71.8%     0.0%    0.0%          22.7%  2,755    2,337      0.85         5,567     304
+run-02  70.0%     0.9%    0.0%          18.2%  2,912    2,361      0.93         5,893     322
+run-03  70.0%     0.0%    0.0%          21.8%  2,918    2,320      0.92         5,822     322
+run-04  73.6%     0.0%    0.0%          24.5%  2,957    2,401      0.88         5,694     326
+run-05  70.0%     0.0%    0.0%          20.0%  2,982    2,181      0.91         5,830     329
+
+no_validation_plan, per run:
+
+run     accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+------  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+run-01  100.0%    0.0%    0.0%          41.8%  2,168    2,230      0.58         6,363     240
+run-02  100.0%    0.0%    0.0%          42.7%  2,111    2,195      0.57         6,290     233
+run-03  99.1%     0.0%    0.0%          43.6%  2,084    2,227      0.56         6,218     230
+run-04  100.0%    0.0%    0.0%          42.7%  2,183    2,217      0.57         6,283     241
+run-05  100.0%    0.0%    0.0%          41.8%  2,127    2,232      0.58         6,372     235
+
+validation_direct, per run:
+
+run     accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+------  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+run-01  61.8%     0.9%    5.5%          19.1%  9,645    7,564      3.68         12,734    1,062
+run-02  64.5%     0.9%    5.5%          23.6%  9,127    7,384      3.49         12,054    1,005
+run-03  67.3%     0.9%    7.3%          19.1%  10,525   8,355      4.04         13,811    1,159
+run-04  69.1%     0.0%    3.6%          20.9%  9,734    8,409      3.67         12,640    1,072
+run-05  64.5%     0.9%    8.2%          20.9%  10,829   7,912      3.99         13,708    1,193
+
+validation_plan, per run:
+
+run     accuracy  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  tokens/q  run s
+------  --------  ------  ------------  -----  -------  ---------  -----------  --------  -----
+run-01  90.9%     0.0%    8.2%          41.8%  8,162    7,151      2.75         12,426    899
+run-02  91.8%     0.0%    8.2%          40.0%  7,617    7,196      2.76         12,439    839
+run-03  87.3%     0.0%    10.9%         41.8%  8,569    7,440      2.95         13,105    944
+run-04  87.3%     0.0%    11.8%         40.0%  9,077    7,569      3.04         13,501    1,001
+run-05  89.1%     0.0%    10.0%         41.8%  8,235    7,312      2.81         12,603    907

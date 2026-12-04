@@ -1,0 +1,56 @@
+Run 2026-12-03T13:51:38.039557+01:00 (pooled over 5 runs)
+Config: qdrant_collection=luke, similarity_threshold=0.65, candidate_limit=25, jev_timeout_secs=30, jev_min_confidence=0.7, validate=True, sql_generation=direct, cache=True, origin=False
+LLM: claude-sonnet-5-5   Jev: jev-latest
+
+Questions 550: 360 correct, 186 wrong, 4 failed
+Cache: 525 Qdrant hits, 114 Jev hits, 399 templates stored
+LLM calls 2076, validation retries 41
+Tokens: input 6,521,118, output 622,988, all 7,144,106
+
+Time per question: mean 9,972 ms, p50 7,920 ms, p95 27,535 ms, max 53,392 ms
+Inside LLM calls: 87% of all time.  Inside DB queries: 7%.
+
+Stage                       n    mean ms     p50 ms     p95 ms     max ms      share     in LLM      in DB
+----------------------------------------------------------------------------------------------------------
+embed_question            550        141        123        173        944       1.4%         0%         0%
+qdrant_search             550         37         31         93        157       0.4%         0%         0%
+jev                       525        208        205        266        573       2.0%         0%         0%
+template_resolve          114         75         78        125        187       0.2%         0%        64%
+sql_generation            436      2,377      2,016      4,593      6,869      18.9%       100%         0%
+sql_resolve               432         99         60        392        918       0.8%         0%        19%
+validation                432      9,449      6,424     24,617     48,324      74.4%        91%         8%
+db_query                  114        103         79        103        621       0.2%         0%       100%
+store_embed               399        130        103        192        994       0.9%         0%         0%
+store_insert              399        110        110        137        166       0.8%         0%         0%
+answer                    513          0          0          0          0       0.0%         0%         0%
+unaccounted               550          1          1          2         24       0.0%          -          -
+
+Path                    n    mean ms     p50 ms     p95 ms     max ms   accuracy  LLM calls
+-------------------------------------------------------------------------------------------
+Cache reuse           114        538        492        900      1,265        81%        0.0
+Generated             399     11,133      8,969     25,568     48,499        67%        4.5
+Unanswerable           33     29,157     25,267     47,432     53,392         0%        7.8
+Failed                  4      4,737      4,724      4,829      4,843          -        2.0
+
+LLM call                      n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------
+generate_sql                571      2,190      1,952      3,953      5,755  1,250,722
+decompose_question          506      1,789      1,501      3,561      5,512    905,071
+validate_sql                506      3,135      2,571      5,780      8,758  1,586,447
+validate_semantics          493      2,066      1,857      3,846      6,164  1,018,371
+
+DB query                            n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------------
+load_vessel_names                   1        332        332        332        332        332
+query                             607        586         82      4,268     13,365    355,820
+validate_vessel_mmsi              106         81         78        110        124      8,570
+validate_vessel_callsign           30         81         78        100        122      2,438
+validate_vessel_imo                30         78         77         82        105      2,330
+load_ship_types                     1         76         76         76         76         76
+load_zone_names                     1        566        566        566        566        566
+
+Failures:
+  q093 in sql_generation: sql_generation: 1 validation error for GeneratedSql
+  q093 in sql_generation: sql_generation: 1 validation error for GeneratedSql
+  q093 in sql_generation: sql_generation: 1 validation error for GeneratedSql
+  q093 in sql_generation: sql_generation: 1 validation error for GeneratedSql

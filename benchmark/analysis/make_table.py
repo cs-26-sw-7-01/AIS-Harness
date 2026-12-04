@@ -4,10 +4,8 @@ import os
 import sys
 from statistics import mean
 
-ROOT = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),  # benchmark/analysis
-    "..", "results", "2026-12-02_12-25-51",
-)
+# Usage: python make_table.py <results directory with the tune_* folders>
+ROOT = sys.argv[1]
 
 
 def metrics(path):
