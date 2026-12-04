@@ -1,0 +1,47 @@
+Benchmark matrix claude_ablation
+
+Ablation              runs  accuracy         95% CI  vs no_validation_direct          95% CI       p  errors  unanswerable  reuse  mean ms  median ms  LLM calls/q  Jev calls/q
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+no_validation_direct     5     71.1%   [69.1, 73.1]                reference               -       -    0.2%          0.0%  21.5%     2905       2338         0.90         0.95
+no_validation_plan       5     99.8%  [99.3, 100.0]                 +28.7 pp  [+21.3, +36.7]  <0.001    0.0%          0.0%  42.5%     2135       2222         0.57         0.95
+validation_direct        5     65.5%   [62.0, 68.9]                  -5.6 pp    [-9.6, -2.0]   0.006    0.7%          6.0%  20.7%     9972       7920         3.77         0.95
+validation_plan          5     89.3%   [86.7, 91.8]                 +18.2 pp  [+10.9, +25.8]  <0.001    0.0%          9.8%  41.1%     8332       7354         2.86         0.95
+
+accuracy     share of questions whose returned rows equal expected_data exactly; errors count as failures
+95% CI       Student's t interval over the per-run accuracies, needs at least 2 runs
+vs no_validation_direct accuracy minus the reference's, in percentage points. Interval and two-sided p come from a
+             paired bootstrap over questions on each question's pass rate across runs (10000 resamples)
+errors       questions where the pipeline returned an error
+unanswerable questions the pipeline declined to answer (unknown value, or validation never passed)
+reuse        questions answered from a stored template
+LLM calls/q  chat-completion calls per question; Jev is counted separately
+
+Accuracy by static or time-dependent  questions  no_validation_direct  no_validation_plan  validation_direct  validation_plan
+-----------------------------------------------------------------------------------------------------------------------------
+static                                       71                 67.3%               99.7%              63.4%            98.6%
+time-dependent                               39                 77.9%              100.0%              69.2%            72.3%
+
+Accuracy by lookup key  questions  no_validation_direct  no_validation_plan  validation_direct  validation_plan
+---------------------------------------------------------------------------------------------------------------
+call sign                       6                100.0%              100.0%             100.0%           100.0%
+imo                             6                100.0%              100.0%             100.0%           100.0%
+mmsi                           19                 96.8%              100.0%              90.5%            92.6%
+name                           69                 66.4%               99.7%              59.1%            96.5%
+zone                           10                 20.0%              100.0%              20.0%            20.0%
+
+Accuracy by requested data  questions  no_validation_direct  no_validation_plan  validation_direct  validation_plan
+-------------------------------------------------------------------------------------------------------------------
+classification                     20                 42.0%              100.0%              32.0%           100.0%
+classification + identity           1                100.0%              100.0%             100.0%           100.0%
+count                               8                  0.0%              100.0%               0.0%             0.0%
+dimensions                         17                 37.6%               98.8%              32.9%            94.1%
+identity                           33                 97.0%              100.0%              97.0%           100.0%
+identity + motion                   2                100.0%              100.0%             100.0%           100.0%
+motion                              8                 92.5%              100.0%              75.0%            80.0%
+motion + status                     2                100.0%              100.0%             100.0%           100.0%
+position                            5                100.0%              100.0%             100.0%           100.0%
+status                              4                100.0%              100.0%              60.0%           100.0%
+voyage                             10                100.0%              100.0%              96.0%            88.0%
+
+Warnings:
+  10 runs were made with a different version of the golden set than the one in the repository now

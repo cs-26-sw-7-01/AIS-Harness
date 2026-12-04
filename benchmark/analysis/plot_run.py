@@ -1,11 +1,15 @@
-"""Statistics and charts for one benchmark run. Pass the directory of the run:
+"""Statistics and charts for one ablation, over all its runs. Pass the ablation directory:
 
-    python analysis/plot_run.py results/<time>/<ablation>/run-01
-    python analysis/plot_run.py <time>/<ablation>/run-01   # relative to results/
+    python analysis/plot_run.py results/<matrix>/<ablation>
+    python analysis/plot_run.py <matrix>/<ablation>        # relative to results/
+
+The runs of an ablation are repeats of the same configuration. The tables and charts pool
+the questions of all runs, and the chart per question shows the mean over the runs. Passing
+one run directory (<ablation>/run-01) analyses just that run.
 
 The comparison between ablations is made by summarize.py.
 
-Writes next to the results file:
+Writes into the given directory:
     stats.txt                  p50 / p95 tables for stages, LLM calls, DB queries and paths
     time_per_question.png      where the time went in each question
     stage_times.png            p50 and p95 per pipeline stage
@@ -17,6 +21,7 @@ Writes next to the results file:
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import matplotlib
@@ -93,13 +98,15 @@ PATH_LABELS = {
     "cache_reuse": "Cache reuse",
     "cache_fallback": "Cache fallback",
     "generated": "Generated",
+    "unanswerable": "Unanswerable",
     "failed": "Failed",
 }
 
 
 # ---- Loading ----
 
-def find_run(name):
+def find_runs(name):
+    """The directory and the complete runs in it: one run, or every run of an ablation."""
     if name:
         run_dir = Path(name) if Path(name).is_dir() else RESULTS_DIR / name
     else:
@@ -107,10 +114,26 @@ def find_run(name):
         if not runs:
             sys.exit(f"no benchmark runs found in {RESULTS_DIR}")
         run_dir = runs[-1]
-    path = run_dir / f"{run_dir.name}.json"
-    if not path.exists():
-        sys.exit(f"{path} does not exist")
-    return run_dir, json.loads(path.read_text(encoding="utf-8"))
+    paths = [run_dir / f"{run_dir.name}.json"] + sorted(run_dir.glob("run-*/run-*.json"))
+    runs = [json.loads(path.read_text(encoding="utf-8")) for path in paths if path.exists()]
+    runs = [data for data in runs if data["run"]["complete"]]
+    if not runs:
+        sys.exit(f"no complete runs in {run_dir}")
+    return run_dir, runs
+
+
+def pool(runs):
+    """One run file for several repeats: the first run's settings and the summaries added up."""
+    summary = {}
+    for key in runs[0]["summary"]:
+        values = [data["summary"].get(key) for data in runs]
+        if key == "paths":
+            summary[key] = dict(sum((Counter(value) for value in values), Counter()))
+        else:
+            summary[key] = None if None in values else sum(values)
+    started_at = f"{runs[0]['run']['started_at']} (pooled over {len(runs)} runs)"
+    return {"run": {**runs[0]["run"], "started_at": started_at}, "summary": summary,
+            "questions": [q for data in runs for q in data["questions"]]}
 
 
 def get_field(record, field):
@@ -326,13 +349,19 @@ def save(fig, path):
     print(f"wrote {path}")
 
 
-def plot_time_per_question(questions, config, path):
-    """Stacked bars: one per question, split by what was doing the work."""
-    fig, ax = plt.subplots(figsize=(max(9, len(questions) * 0.22), 5.2))
-    x = np.arange(1, len(questions) + 1)
-    bottom = np.zeros(len(questions))
+def plot_time_per_question(runs, config, path):
+    """Stacked bars: one per question, split by what was doing the work.
+
+    `runs` is one list of questions per run; each bar is the mean over the runs."""
+    count = min(len(questions) for questions in runs)
+    fig, ax = plt.subplots(figsize=(max(9, count * 0.22), 5.2))
+    x = np.arange(1, count + 1)
+    bottom = np.zeros(count)
     handles = []
-    breakdowns = [work_breakdown(q) for q in questions]
+    breakdowns = []
+    for i in range(count):
+        parts = [work_breakdown(questions[i]) for questions in runs]
+        breakdowns.append({label: np.mean([part[label] for part in parts]) for label in parts[0]})
     # Colours are tied to the group, not to which groups happen to be present.
     for label, color in zip(WORK_ORDER + ["Other"], SERIES + [OTHER]):
         heights = np.array([b[label] for b in breakdowns])
@@ -343,18 +372,22 @@ def plot_time_per_question(questions, config, path):
         bottom += heights
         handles.append(Patch(color=color, label=label))
 
-    # Mark questions that were not answered correctly, with a symbol so it isn't colour alone.
-    for xi, q, top in zip(x, questions, bottom):
-        symbol = {"error": "!", None: ""}.get(q["outcome"]["status"], "")
-        if q["outcome"]["correct"] is False:
+    # Mark questions that went wrong in most runs, with a symbol so it isn't colour alone.
+    for i, (xi, top) in enumerate(zip(x, bottom)):
+        outcomes = [questions[i]["outcome"] for questions in runs]
+        symbol = ""
+        if sum(o["status"] == "error" for o in outcomes) > len(runs) / 2:
+            symbol = "!"
+        elif sum(o["correct"] is False for o in outcomes) > len(runs) / 2:
             symbol = "✗"
         if symbol:
             ax.annotate(symbol, (xi, top), xytext=(0, 3), textcoords="offset points",
                         ha="center", va="bottom", fontsize=8, color=TEXT_MUTED)
 
-    title(ax, "What the time is spent on, per question", caption(config) + "   ✗ wrong answer · ! failed")
+    title(ax, f"What the time is spent on, per question (mean of {len(runs)} runs)",
+          caption(config) + "   ✗ wrong in most runs · ! failed in most runs")
     ax.set_xlabel("Question (run order)")
-    ax.set_xlim(0.3, len(questions) + 0.7)
+    ax.set_xlim(0.3, count + 0.7)
     ax.set_xticks(x[::5] if len(x) > 20 else x)
     seconds_axis(ax)
     ax.grid(axis="x", visible=False)
@@ -471,7 +504,8 @@ def plot_scatter(questions, config, run_dir):
 
 
 def main():
-    run_dir, data = find_run(sys.argv[1] if len(sys.argv) > 1 else None)
+    run_dir, runs = find_runs(sys.argv[1] if len(sys.argv) > 1 else None)
+    data = pool(runs)
     questions = data["questions"]
     if not questions:
         sys.exit("the run has no questions yet")
@@ -488,7 +522,7 @@ def main():
     print(text)
     (run_dir / "stats.txt").write_text(text, encoding="utf-8")
 
-    plot_time_per_question(questions, config, run_dir / "time_per_question.png")
+    plot_time_per_question([data["questions"] for data in runs], config, run_dir / "time_per_question.png")
     plot_stage_times(stages, config, run_dir / "stage_times.png")
     plot_paths(paths, config, run_dir / "paths.png")
     if llm:

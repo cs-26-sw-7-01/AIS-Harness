@@ -1,0 +1,85 @@
+{
+  "alpha": 0.05,
+  "accuracy": [
+    {
+      "name": "no_validation_plan_25_candidate",
+      "questions": 110,
+      "correct": 86,
+      "accuracy": 0.7818181818181819
+    },
+    {
+      "name": "validation_plan_25_candidate",
+      "questions": 110,
+      "correct": 86,
+      "accuracy": 0.7818181818181819
+    },
+    {
+      "name": "no_validation_direct_25_candidate",
+      "questions": 110,
+      "correct": 60,
+      "accuracy": 0.5454545454545454
+    },
+    {
+      "name": "validation_direct_25_candidate",
+      "questions": 110,
+      "correct": 57,
+      "accuracy": 0.5181818181818182
+    }
+  ],
+  "pairs": [
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "validation_plan_25_candidate",
+      "questions": 110,
+      "only_first": 9,
+      "only_second": 9,
+      "p_value": 1.0,
+      "p_holm": 1.0
+    },
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "no_validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 40,
+      "only_second": 14,
+      "p_value": 0.0005354355028570622,
+      "p_holm": 0.0016063065085711865
+    },
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 43,
+      "only_second": 14,
+      "p_value": 0.0001538890224443423,
+      "p_holm": 0.0007694451122217115
+    },
+    {
+      "first": "validation_plan_25_candidate",
+      "second": "no_validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 37,
+      "only_second": 11,
+      "p_value": 0.0002222449626216872,
+      "p_holm": 0.0008889798504867488
+    },
+    {
+      "first": "validation_plan_25_candidate",
+      "second": "validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 41,
+      "only_second": 12,
+      "p_value": 8.171334999262925e-05,
+      "p_holm": 0.0004902800999557755
+    },
+    {
+      "first": "no_validation_direct_25_candidate",
+      "second": "validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 5,
+      "only_second": 2,
+      "p_value": 0.453125,
+      "p_holm": 0.90625
+    }
+  ]
+}

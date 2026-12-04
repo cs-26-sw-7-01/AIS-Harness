@@ -9,6 +9,7 @@ SELECT over the AIS relations (parsed with sqlglot), and a value can only enter 
 through a placeholder, as a correctly quoted literal.
 """
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -246,7 +247,22 @@ def generate_sql(question: str, errors: Sequence[str] = ()) -> tuple[DirectTempl
             "Generate a new query template that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_sql")
-    generated = GeneratedSql.model_validate_json(strip_code_fences(reply))
+    for attempt in range(2):
+        content = strip_code_fences(reply)
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError:
+            if attempt:
+                GeneratedSql.model_validate_json(content)
+                raise
+            reply = prompt_llm(
+                question,
+                instruction + "\nYour previous response was malformed JSON. Return one complete JSON object only.",
+                purpose="generate_sql",
+            )
+            continue
+        generated = GeneratedSql.model_validate(payload)
+        break
 
     logger.info("New generated template: %s", generated.query_template)
     
