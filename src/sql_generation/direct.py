@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from src.core.db import TABLE_METADATA
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm, extract_json
 from src.sql_generation.plan import STRICT, Parameter, PlanError
 
 import logging
@@ -246,7 +246,7 @@ def generate_sql(question: str, errors: Sequence[str] = ()) -> tuple[DirectTempl
             "Generate a new query template that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_sql")
-    generated = GeneratedSql.model_validate_json(strip_code_fences(reply))
+    generated = GeneratedSql.model_validate_json(extract_json(reply))
 
     logger.info("New generated template: %s", generated.query_template)
     

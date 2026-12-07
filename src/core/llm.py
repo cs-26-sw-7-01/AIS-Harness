@@ -4,6 +4,7 @@ Every supported provider has an OpenAI-compatible chat completions endpoint, so 
 function covers them all. Pick the provider with LLM_PROVIDER in .env.
 """
 
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -93,6 +94,18 @@ def elapsed_ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
 
 
-def strip_code_fences(reply: str) -> str:
-    """Some models wrap their JSON answer in ```json fences, even when told not to."""
-    return reply.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+def extract_json(reply: str) -> str:
+    """The first complete JSON object in a reply.
+
+    Models sometimes wrap the object in ```json fences, write a sentence before or after it,
+    or repeat it, even when told to return JSON only. Broken JSON is returned from its "{"
+    on, so the caller's parser reports what is wrong with it.
+    """
+    start = reply.find("{")
+    if start == -1:
+        return reply.strip()
+    try:
+        _, end = json.JSONDecoder().raw_decode(reply, start)
+    except json.JSONDecodeError:
+        return reply[start:].strip()
+    return reply[start:end]

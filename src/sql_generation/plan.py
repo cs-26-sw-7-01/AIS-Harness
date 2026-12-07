@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
 
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm
 from src.caching.parameters import parse_day, parse_minute, parse_timestamp
 
 import logging
@@ -177,6 +177,12 @@ class QueryPlan(BaseModel):
     report_history: bool = False
     aggregates: list[Aggregate] = []
     group_by: list[FieldName] = []
+
+    @field_validator("parameters", "select", "filters", "aggregates", "group_by", mode="before")
+    @classmethod
+    def null_as_empty_list(cls, value):
+        """Some models write null for an empty list."""
+        return [] if value is None else value
 
     # ---- The template interface (shared with direct.DirectTemplate) ----
 
@@ -414,11 +420,12 @@ def generate_plan(question: str, errors: Sequence[str] = ()) -> tuple[QueryPlan,
             "Generate a new plan that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_plan")
-    # Decode exactly one JSON object. Prose after a complete object does not change
-    # its meaning; malformed/truncated JSON gets one bounded formatting retry.
+    # Decode exactly one JSON object. Prose before or after a complete object does not
+    # change its meaning, but a second object does; malformed/truncated JSON gets one
+    # bounded formatting retry.
     for attempt in range(2):
         try:
-            content = strip_code_fences(reply)
+            content = reply[max(reply.find("{"), 0):]
             payload, end = json.JSONDecoder().raw_decode(content)
             remainder = content[end:].strip().removeprefix("```").strip()
             if not isinstance(payload, dict) or remainder.startswith(("{", "[")):

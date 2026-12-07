@@ -49,8 +49,10 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
         # The question mentions something that is not in the data. That is not a server failure.
         report.path = "unanswerable"
         report.answer = "I couldn't answer that: the question mentions something that isn't in the data."
-    except ValidationError:
+    except ValidationError as error:
         report.path = "unanswerable"
+        # Kept so the benchmark records why validation gave up.
+        report.validation_errors = [str(error)]
         report.answer = "I couldn't produce a result for this question that I can be certain is correct."
     except Exception as error:
         # The stage that was running when it went wrong tells where to look.
