@@ -1,0 +1,43 @@
+Benchmark matrix 2026-12-07_11-35-41
+Code: commit 1cbc6d015d5c with uncommitted changes. Golden set: golden_sample.json sha256 feffe211456e (only the first 110 questions).
+LLM: claude claude-sonnet-5-5. Jev: jev-latest.
+Isolation: The Qdrant collection is deleted and recreated empty before every (ablation, run).
+
+Ablation  runs  accuracy          95% CI  vs baseline  95% CI  p  errors  reuse  mean ms  median ms  LLM calls/q  Jev calls/q
+-----------------------------------------------------------------------------------------------------------------------------
+baseline     5    100.0%  [100.0, 100.0]    reference       -  -    0.0%   0.0%     2512       2104         1.00         0.00
+
+accuracy     share of questions whose returned rows equal expected_data exactly; errors count as failures
+95% CI       Student's t interval over the per-run accuracies, needs at least 2 runs
+vs baseline  accuracy minus the reference's, in percentage points. Interval and two-sided p come from a
+             paired bootstrap over questions on each question's pass rate across runs (10000 resamples)
+errors       questions where the pipeline returned an error
+reuse        questions answered from a stored template
+LLM calls/q  chat-completion calls per question; Jev is counted separately
+
+Accuracy by static or time-dependent  questions  baseline
+---------------------------------------------------------
+static                                       71    100.0%
+time-dependent                               39    100.0%
+
+Accuracy by lookup key  questions  baseline
+-------------------------------------------
+call sign                       6    100.0%
+imo                             6    100.0%
+mmsi                           19    100.0%
+name                           69    100.0%
+zone                           10    100.0%
+
+Accuracy by requested data  questions  baseline
+-----------------------------------------------
+classification                     20    100.0%
+classification + identity           1    100.0%
+count                               8    100.0%
+dimensions                         17    100.0%
+identity                           33    100.0%
+identity + motion                   2    100.0%
+motion                              8    100.0%
+motion + status                     2    100.0%
+position                            5    100.0%
+status                              4    100.0%
+voyage                             10    100.0%
