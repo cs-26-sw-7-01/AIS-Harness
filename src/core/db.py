@@ -188,6 +188,8 @@ TABLE_METADATA = """
         longitude DOUBLE PRECISION, geom POINT (SRID 4326).
         Zone filters match AIS positions within 10,000 metres of the named point using
         ST_DWithin on geography values; do not replace this with a text-only zone comparison.
+        A zone name can have several points (Aalborg has two). Match a position once if it is
+        near any of them, e.g. with EXISTS; a join on zone would count it once per point.
 
         Daily-table optimization:
         - Validated CHECK constraints bound ts_raw to each table's calendar day.

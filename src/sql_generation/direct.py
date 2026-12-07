@@ -288,6 +288,8 @@ Interpreting the question:
   static/report queries. Do not remove requested report constraints to use vessels.
 - Return the fields the user asks for; when the user asks to list reports without naming fields,
   return whole reports, and when the user asks how many reports match, return the count.
+  Name a count column count, as plan mode does. Select only the requested fields: do not add
+  mmsi, name or other identifying columns the user did not ask for, even when several vessels match.
 - Order results only when the user asks for an ordering; "fastest" means highest sog first.
 - For queries over vessels, limit results only when the user explicitly asks for a number
   of results. Names, call signs and IMO numbers can match multiple MMSIs: return every
