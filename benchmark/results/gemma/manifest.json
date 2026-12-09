@@ -1,0 +1,122 @@
+{
+  "started_at": "2026-12-07T17:47:03.973956+01:00",
+  "finished_at": "2026-12-08T08:20:43.895271+01:00",
+  "complete": true,
+  "repeats": {
+    "no_validation_direct_25_candidate": 5,
+    "no_validation_plan_25_candidate": 5,
+    "validation_plan_25_candidate": 5,
+    "validation_direct_25_candidate": 5,
+    "baseline": 5
+  },
+  "reference": "no_validation_direct_25_candidate",
+  "questions": 110,
+  "question_limit": 110,
+  "isolation": "The Qdrant collection is deleted and recreated empty before every (ablation, run).",
+  "order": [
+    [
+      "no_validation_direct_25_candidate",
+      "no_validation_plan_25_candidate",
+      "validation_plan_25_candidate",
+      "validation_direct_25_candidate",
+      "baseline"
+    ],
+    [
+      "no_validation_plan_25_candidate",
+      "validation_plan_25_candidate",
+      "validation_direct_25_candidate",
+      "baseline",
+      "no_validation_direct_25_candidate"
+    ],
+    [
+      "validation_plan_25_candidate",
+      "validation_direct_25_candidate",
+      "baseline",
+      "no_validation_direct_25_candidate",
+      "no_validation_plan_25_candidate"
+    ],
+    [
+      "validation_direct_25_candidate",
+      "baseline",
+      "no_validation_direct_25_candidate",
+      "no_validation_plan_25_candidate",
+      "validation_plan_25_candidate"
+    ],
+    [
+      "baseline",
+      "no_validation_direct_25_candidate",
+      "no_validation_plan_25_candidate",
+      "validation_plan_25_candidate",
+      "validation_direct_25_candidate"
+    ]
+  ],
+  "git": {
+    "commit": "5ff411f2131cbdf7188455c5c5481833379fd413",
+    "dirty": true
+  },
+  "golden_file": "golden_sample.json",
+  "golden_sha256": "4dc303e9ac8ba0292bdf0ce3a50aaeb0407f73a88009f63afbac270b62a5c3b1",
+  "llm": {
+    "provider": "ollama",
+    "api_url": "http://localhost:11434/v1/chat/completions",
+    "model": "gemma4:e4b"
+  },
+  "jev_model": "jev-latest",
+  "ablations": {
+    "no_validation_direct_25_candidate": {
+      "qdrant_collection": "sql_queries_marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": false,
+      "sql_generation": "direct",
+      "cache": true,
+      "origin": false
+    },
+    "no_validation_plan_25_candidate": {
+      "qdrant_collection": "sql_queries_marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": false,
+      "sql_generation": "plan",
+      "cache": true,
+      "origin": false
+    },
+    "validation_plan_25_candidate": {
+      "qdrant_collection": "sql_queries_marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": true,
+      "sql_generation": "plan",
+      "cache": true,
+      "origin": false
+    },
+    "validation_direct_25_candidate": {
+      "qdrant_collection": "sql_queries_marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": true,
+      "sql_generation": "direct",
+      "cache": true,
+      "origin": false
+    },
+    "baseline": {
+      "qdrant_collection": "sql_queries_marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": false,
+      "sql_generation": "plan",
+      "cache": false,
+      "origin": false
+    }
+  }
+}
