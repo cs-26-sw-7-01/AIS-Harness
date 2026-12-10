@@ -1,0 +1,23 @@
+McNemar on majority-vote correctness, matrix 2026-12-07_11-22-05
+
+Ablation                           runs  majority correct  accuracy
+-------------------------------------------------------------------
+no_validation_plan_25_candidate       5           108/110     98.2%
+no_validation_direct_25_candidate     5           107/110     97.3%
+validation_direct_25_candidate        5           106/110     96.4%
+validation_plan_25_candidate          5           106/110     96.4%
+
+Pair                                                                  only first  only second      p  p (Holm)  p < 0.05
+------------------------------------------------------------------------------------------------------------------------
+no_validation_plan_25_candidate vs no_validation_direct_25_candidate           3            2  1.000     1.000        no
+no_validation_plan_25_candidate vs validation_direct_25_candidate              4            2  0.688     1.000        no
+no_validation_plan_25_candidate vs validation_plan_25_candidate                2            0  0.500     1.000        no
+no_validation_direct_25_candidate vs validation_direct_25_candidate            1            0  1.000     1.000        no
+no_validation_direct_25_candidate vs validation_plan_25_candidate              4            3  1.000     1.000        no
+validation_direct_25_candidate vs validation_plan_25_candidate                 3            3  1.000     1.000        no
+
+majority     a question is correct for an ablation when it passed in more than half of its runs
+only first   questions only the first ablation of the pair gets right (b)
+only second  questions only the second ablation of the pair gets right (c)
+p            exact two-sided McNemar test: is b versus c different from a fair coin?
+p (Holm)     p adjusted for testing every pair of this matrix

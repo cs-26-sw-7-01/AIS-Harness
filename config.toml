@@ -35,50 +35,18 @@ cache = true
 # What `uv run -m benchmark.main` runs.
 [benchmark]
 # The ablations to run, in this order. Each name may be listed once.
-# Tuning screen: 36 configurations x 2 repeats = 72 complete replays.
-# Earlier baseline and system ablations remain defined below but are not selected here.
+# Validation and generation comparison: 4 configurations x 5 repeats = 20 complete replays.
+# The tuning screen and earlier ablations remain defined below but are not selected here.
 ablations = [
-    "tune_s050_c000_k10",
-    "tune_s050_c000_k25",
-    "tune_s050_c000_k254",
-    "tune_s050_c050_k10",
-    "tune_s050_c050_k25",
-    "tune_s050_c050_k254",
-    "tune_s050_c070_k10",
-    "tune_s050_c070_k25",
-    "tune_s050_c070_k254",
-    "tune_s050_c085_k10",
-    "tune_s050_c085_k25",
-    "tune_s050_c085_k254",
-    "tune_s065_c000_k10",
-    "tune_s065_c000_k25",
-    "tune_s065_c000_k254",
-    "tune_s065_c050_k10",
-    "tune_s065_c050_k25",
-    "tune_s065_c050_k254",
-    "tune_s065_c070_k10",
-    "tune_s065_c070_k25",
-    "tune_s065_c070_k254",
-    "tune_s065_c085_k10",
-    "tune_s065_c085_k25",
-    "tune_s065_c085_k254",
-    "tune_s080_c000_k10",
-    "tune_s080_c000_k25",
-    "tune_s080_c000_k254",
-    "tune_s080_c050_k10",
-    "tune_s080_c050_k25",
-    "tune_s080_c050_k254",
-    "tune_s080_c070_k10",
-    "tune_s080_c070_k25",
-    "tune_s080_c070_k254",
-    "tune_s080_c085_k10",
-    "tune_s080_c085_k25",
-    "tune_s080_c085_k254",
+    "no_validation_direct_25_candidate",
+    "no_validation_plan_25_candidate",
+    "validation_plan_25_candidate",
+    "validation_direct_25_candidate",
 ]
 # Only the first N golden questions, for a quick and cheap test. Remove the line to run them all.
 limit = 110
 # The ablation the others are compared with. Optional; the first one listed when left out.
-reference = "tune_s065_c085_k10"
+reference = "no_validation_plan_25_candidate"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
 # Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
@@ -200,7 +168,7 @@ repeats = 5
 
 # Cache tuning screen: every combination of similarity, confidence and candidate limit.
 # Full Jev template detail is always used by this pipeline.
-# Controls: plan generation, validation on, cache on, answer-data scoring only.
+# Controls: plan generation, validation off, cache on, answer-data scoring only.
 # Each replay resets only sql_queries_benchmark_tuning, leaving sql_queries alone.
 # Names: s065 = similarity 0.65, c085 = confidence 0.85, k10 = candidate limit 10.
 
@@ -210,7 +178,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.00
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -221,7 +189,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.00
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -232,7 +200,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.00
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -243,7 +211,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.50
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -254,7 +222,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.50
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -265,7 +233,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.50
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -276,7 +244,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.70
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -287,7 +255,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.70
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -298,7 +266,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.70
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -309,7 +277,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.85
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -320,7 +288,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.85
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -331,7 +299,7 @@ similarity_threshold = 0.50
 jev_min_confidence = 0.85
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -342,7 +310,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.00
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -353,7 +321,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.00
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -364,7 +332,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.00
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -375,7 +343,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.50
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -386,7 +354,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.50
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -397,7 +365,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.50
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -408,7 +376,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.70
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -419,7 +387,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.70
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -430,7 +398,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.70
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -441,7 +409,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -452,7 +420,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -463,7 +431,7 @@ similarity_threshold = 0.65
 jev_min_confidence = 0.85
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -474,7 +442,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.00
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -485,7 +453,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.00
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -496,7 +464,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.00
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -507,7 +475,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.50
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -518,7 +486,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.50
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -529,7 +497,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.50
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -540,7 +508,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.70
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -551,7 +519,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.70
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -562,7 +530,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.70
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -573,7 +541,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.85
 candidate_limit = 10
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -584,7 +552,7 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.85
 candidate_limit = 25
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
@@ -595,7 +563,54 @@ similarity_threshold = 0.80
 jev_min_confidence = 0.85
 candidate_limit = 254
 sql_generation = "plan"
-validate = true
+validate = false
 cache = true
 origin = false
 repeats = 2
+
+# Validation x generation comparison, with the settings of the 2026-12-03 runs.
+# Each replay resets sql_queries_emil.
+
+[ablations.no_validation_plan_25_candidate]
+qdrant_collection = "sql_queries_emil"
+similarity_threshold = 0.65
+candidate_limit = 25
+jev_min_confidence = 0.7
+validate = false
+sql_generation = "plan"
+cache = true
+origin = false
+repeats = 5
+
+[ablations.no_validation_direct_25_candidate]
+qdrant_collection = "sql_queries_emil"
+similarity_threshold = 0.65
+candidate_limit = 25
+jev_min_confidence = 0.7
+validate = false
+sql_generation = "direct"
+cache = true
+origin = false
+repeats = 5
+
+[ablations.validation_plan_25_candidate]
+qdrant_collection = "sql_queries_emil"
+similarity_threshold = 0.65
+candidate_limit = 25
+jev_min_confidence = 0.7
+validate = true
+sql_generation = "plan"
+cache = true
+origin = false
+repeats = 5
+
+[ablations.validation_direct_25_candidate]
+qdrant_collection = "sql_queries_emil"
+similarity_threshold = 0.65
+candidate_limit = 25
+jev_min_confidence = 0.7
+validate = true
+sql_generation = "direct"
+cache = true
+origin = false
+repeats = 5

@@ -1,0 +1,187 @@
+{
+  "generated_at": "2026-12-07T12:15:14.728595+01:00",
+  "reference": "baseline",
+  "bootstrap_resamples": 10000,
+  "bootstrap_seed": 1592598566,
+  "warnings": [],
+  "ablations": [
+    {
+      "name": "baseline",
+      "config": {
+        "qdrant_collection": "luke",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": false,
+        "sql_generation": "plan",
+        "cache": false,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "accuracy_mean": 1.0,
+      "accuracy_ci95": [
+        1.0,
+        1.0
+      ],
+      "error_rate": 0.0,
+      "cache_reuse_rate": 0.0,
+      "latency_mean_ms": 2512.087090909091,
+      "latency_median_ms": 2103.9,
+      "llm_calls_per_question": 1.0,
+      "jev_calls_per_question": 0.0,
+      "vs_reference": null
+    }
+  ],
+  "categories": [
+    {
+      "by": "static or time-dependent",
+      "categories": [
+        {
+          "category": "static",
+          "questions": 71,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "time-dependent",
+          "questions": 39,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "by": "lookup key",
+      "categories": [
+        {
+          "category": "call sign",
+          "questions": 6,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "imo",
+          "questions": 6,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "mmsi",
+          "questions": 19,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "name",
+          "questions": 69,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "zone",
+          "questions": 10,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "by": "requested data",
+      "categories": [
+        {
+          "category": "classification",
+          "questions": 20,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "classification + identity",
+          "questions": 1,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "count",
+          "questions": 8,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "dimensions",
+          "questions": 17,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "identity",
+          "questions": 33,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "identity + motion",
+          "questions": 2,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "motion",
+          "questions": 8,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "motion + status",
+          "questions": 2,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "position",
+          "questions": 5,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "status",
+          "questions": 4,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        },
+        {
+          "category": "voyage",
+          "questions": 10,
+          "accuracy": {
+            "baseline": 1.0
+          }
+        }
+      ]
+    }
+  ]
+}

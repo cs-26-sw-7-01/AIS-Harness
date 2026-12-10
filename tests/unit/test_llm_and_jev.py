@@ -118,6 +118,8 @@ def test_extract_json():
     assert llm.extract_json('The user asks for one value.\n{"a": 1}') == '{"a": 1}'
     # ... or repeats the object after it.
     assert llm.extract_json('{"a": 1}\n{"a": 1}') == '{"a": 1}'
+    # ... or leaves a trailing comma.
+    assert json.loads(llm.extract_json('{"a": "x, y",\n}')) == {"a": "x, y"}
 
 
 # ---- Jev ----

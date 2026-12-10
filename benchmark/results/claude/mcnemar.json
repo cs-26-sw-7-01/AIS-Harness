@@ -1,0 +1,85 @@
+{
+  "alpha": 0.05,
+  "accuracy": [
+    {
+      "name": "no_validation_plan_25_candidate",
+      "questions": 110,
+      "correct": 108,
+      "accuracy": 0.9818181818181818
+    },
+    {
+      "name": "no_validation_direct_25_candidate",
+      "questions": 110,
+      "correct": 107,
+      "accuracy": 0.9727272727272728
+    },
+    {
+      "name": "validation_direct_25_candidate",
+      "questions": 110,
+      "correct": 106,
+      "accuracy": 0.9636363636363636
+    },
+    {
+      "name": "validation_plan_25_candidate",
+      "questions": 110,
+      "correct": 106,
+      "accuracy": 0.9636363636363636
+    }
+  ],
+  "pairs": [
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "no_validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 3,
+      "only_second": 2,
+      "p_value": 1.0,
+      "p_holm": 1.0
+    },
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 4,
+      "only_second": 2,
+      "p_value": 0.6875,
+      "p_holm": 1.0
+    },
+    {
+      "first": "no_validation_plan_25_candidate",
+      "second": "validation_plan_25_candidate",
+      "questions": 110,
+      "only_first": 2,
+      "only_second": 0,
+      "p_value": 0.5,
+      "p_holm": 1.0
+    },
+    {
+      "first": "no_validation_direct_25_candidate",
+      "second": "validation_direct_25_candidate",
+      "questions": 110,
+      "only_first": 1,
+      "only_second": 0,
+      "p_value": 1.0,
+      "p_holm": 1.0
+    },
+    {
+      "first": "no_validation_direct_25_candidate",
+      "second": "validation_plan_25_candidate",
+      "questions": 110,
+      "only_first": 4,
+      "only_second": 3,
+      "p_value": 1.0,
+      "p_holm": 1.0
+    },
+    {
+      "first": "validation_direct_25_candidate",
+      "second": "validation_plan_25_candidate",
+      "questions": 110,
+      "only_first": 3,
+      "only_second": 3,
+      "p_value": 1.0,
+      "p_holm": 1.0
+    }
+  ]
+}

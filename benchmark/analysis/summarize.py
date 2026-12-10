@@ -27,6 +27,7 @@ def scored(question):
     return {
         "passed": question["outcome"]["passed"],
         "error": question["outcome"]["status"] == "error",
+        "unanswerable": question["outcome"]["path"] == "unanswerable",
         "reused": question["outcome"]["path"] == "cache_reuse",
         "ms": question["time"]["total_ms"],
         "llm_calls": question["llm"]["calls"],
@@ -77,6 +78,7 @@ def summarize(name, config, runs, reference_runs=None):
         "accuracy_mean": stats.mean(accuracy_per_run),
         "accuracy_ci95": stats.t_interval(accuracy_per_run),
         "error_rate": share("error"),
+        "unanswerable_rate": share("unanswerable"),
         "cache_reuse_rate": share("reused"),
         "latency_mean_ms": stats.mean(latencies),
         "latency_median_ms": stats.median(latencies),
@@ -214,6 +216,7 @@ def ablation_row(ablation):
         f"[{interval[0] * 100:.1f}, {interval[1] * 100:.1f}]" if interval else "-",
         *versus,
         percent(ablation["error_rate"]),
+        percent(ablation["unanswerable_rate"]),
         percent(ablation["cache_reuse_rate"]),
         f"{ablation['latency_mean_ms']:.0f}",
         f"{ablation['latency_median_ms']:.0f}",
@@ -229,6 +232,7 @@ def legend(reference):
         f"vs {reference:<9} accuracy minus the reference's, in percentage points. Interval and two-sided p come from a",
         f"{'':13}paired bootstrap over questions on each question's pass rate across runs ({stats.BOOTSTRAP_RESAMPLES} resamples)",
         "errors       questions where the pipeline returned an error",
+        "unanswerable questions the pipeline declined to answer (unknown value, or validation never passed)",
         "reuse        questions answered from a stored template",
         "LLM calls/q  chat-completion calls per question; Jev is counted separately",
     ])
@@ -247,7 +251,7 @@ def render(matrix_dir, manifest, summary):
     parts = [f"Benchmark matrix {matrix_dir.name}"]
     if manifest:
         parts += provenance_lines(manifest)
-    headers = ["Ablation", "runs", "accuracy", "95% CI", f"vs {summary['reference']}", "95% CI", "p", "errors",
+    headers = ["Ablation", "runs", "accuracy", "95% CI", f"vs {summary['reference']}", "95% CI", "p", "errors", "unanswerable",
                "reuse", "mean ms", "median ms", "LLM calls/q", "Jev calls/q"]
     parts += ["", table(headers, [ablation_row(a) for a in summary["ablations"]]), "", legend(summary["reference"])]
 

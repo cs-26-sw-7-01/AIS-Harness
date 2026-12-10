@@ -1,0 +1,45 @@
+Run 2026-12-07T11:30:31.013230+01:00 (pooled over 5 runs)
+Config: qdrant_collection=sql_queries_emil, similarity_threshold=0.65, candidate_limit=25, jev_timeout_secs=30, jev_min_confidence=0.7, validate=True, sql_generation=plan, cache=True, origin=False
+LLM: claude-sonnet-5-5   Jev: jev-latest
+
+Questions 550: 533 correct, 17 wrong, 0 failed
+Cache: 525 Qdrant hits, 256 Jev hits, 294 templates stored
+LLM calls 1211, validation retries 9
+Tokens: input 5,206,914, output 356,759, all 5,563,673
+
+Time per question: mean 5,962 ms, p50 7,024 ms, p95 15,442 ms, max 36,105 ms
+Inside LLM calls: 86% of all time.  Inside DB queries: 6%.
+
+Stage                       n    mean ms     p50 ms     p95 ms     max ms      share     in LLM      in DB
+----------------------------------------------------------------------------------------------------------
+embed_question            550         71         62        128        873       1.2%         0%         0%
+qdrant_search             550         40         37         55        161       0.7%         0%         0%
+jev                       525        221        217        325        432       3.5%         0%         0%
+template_resolve          256         31         24         91        130       0.2%         0%        19%
+plan_generation           294      2,101      2,047      2,791      4,289      18.8%       100%         0%
+plan_resolve              294         46         32        202        241       0.4%         0%        15%
+validation                294      7,872      6,159     14,790     32,971      70.6%        96%         4%
+db_query                  256        351         20      3,217      6,468       2.7%         0%       100%
+store_embed               294         67         49        108        970       0.6%         0%         0%
+store_insert              294        128        117        171      1,252       1.1%         0%         0%
+answer                    550          0          0          0          0       0.0%         0%         0%
+unaccounted               550          2          1          3         20       0.0%          -          -
+
+Path                   n    mean ms     p50 ms     p95 ms     max ms   accuracy  LLM calls
+------------------------------------------------------------------------------------------
+Cache reuse          256        710        374      4,202      7,012        96%        0.0
+Generated            294     10,535      8,836     17,817     36,105        98%        4.1
+
+LLM call                      n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------
+generate_plan               303      2,165      2,049      2,989      5,915    655,856
+decompose_question          303      1,998      1,699      3,677      5,386    605,368
+validate_sql                303      3,038      2,538      5,634      8,116    920,516
+validate_semantics          302      2,165      1,920      3,987      9,270    653,831
+
+DB query                            n    mean ms     p50 ms     p95 ms     max ms   total ms
+--------------------------------------------------------------------------------------------
+query                             558        333         21      3,041      6,761    185,602
+validate_vessel_mmsi              100         22         19         38        130      2,236
+validate_vessel_callsign           31         20         18         27         41        623
+validate_vessel_imo                30         24         19         40        108        712
