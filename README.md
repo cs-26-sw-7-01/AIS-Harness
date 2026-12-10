@@ -164,7 +164,7 @@ images and restarts the copies.
 ### Local data
 
 `up --local` runs the database, Qdrant and the embedding service in the cluster instead of on the
-team's servers (`deploy/k8s/local.yaml`), and `ingest` fills the database with AIS data:
+team's servers (`deploy/k8s/local-db.yaml` and `local.yaml`), and `ingest` fills the database with AIS data:
 
 ```
 ollama pull hf.co/CompendiumLabs/bge-small-en-v1.5-gguf:F16   # the embedding model
@@ -486,6 +486,43 @@ paid calls made, and the questions that got new SQL more than once.
 paid API), and new SQL takes several calls to the LLM in `.env`. It asks before it starts, and it
 refuses to run unless the backend uses the cluster's own Qdrant, since every run empties the
 template cache. Loading the whole week takes about 42 GB in Docker.
+
+### Scaling experiment
+
+```
+uv run deploy/cluster.py up --local-cache                                   # Qdrant and the embedder in the cluster, the group's database
+uv run deploy/qos/scale_experiment.py --dry-run                             # what would run, how many questions, how long
+uv run deploy/qos/scale_experiment.py                                       # 10 -> 25 -> 50 -> 100 -> 200 -> 400 users on 1, 3 and 6 copies
+uv run deploy/qos/scale_experiment.py --copies 1 --steps 10 50              # only QR6's two loads
+uv run deploy/qos/window_experiment.py                                      # QR7: questions over 1, 3 and 7 days
+uv run deploy/qos/scale_report.py deploy/qos/results/scale-<time>           # redraw the charts of a run
+```
+
+The real pipeline, with the settings of `[ablations.qos]` in `config.toml` (plan generation, no
+validation, s=0.65, c=0.70, k=25), which the backend runs when `PIPELINE_ABLATION=qos` is set
+(the experiments set it). Each Locust user (`deploy/qos/scale_locustfile.py`) asks random
+questions from golden sets A and B and pauses 10-30 s between them; the users grow in steps of
+5 minutes, and each run starts from an empty template cache (`--warm` fills it first). The
+backend says how it made each answer in its headers: `X-Answer-Path`, `X-LLM-Calls`,
+`X-LLM-Tokens`, `X-Jev-Calls`, `X-Jev-Tokens`, `X-DB-Wait-Ms` (time spent waiting for one of the
+copy's 10 database connections) and `Server-Timing`.
+
+`deploy/qos/results/scale-<time>/` gets every request (`requests-<copies>c-r<repeat>.csv`), the
+CPU and memory of the kind nodes (`resources-*.csv`), a tidy `summary.csv` with one row per copy
+count, repeat and step (answers/s, failed share, reuse share, p50/p95/p99 overall, for reused
+templates and for new plans, tokens per question, database wait and time per stage group), and
+charts as PDF for the paper and PNG: throughput, p95 against the QR5 limits, failed requests
+against QR6's 1%, database wait, reuse over time and where the time goes. The first minute of each
+step is left out, while the users start.
+
+The time-window experiment asks four questions about 1, 3 and 7 days of the stored week and
+compares their database time (`fig_window_relative` against QR7's +20%). The group's database
+holds the whole week, so it shows how the time grows with the period a question covers, not with
+the stored data.
+
+Both call the real LLM, Jev and the group's database, and ask before they start. The database is
+shared: run them when no one else is benchmarking against it. All the kind nodes and Locust share
+this computer, so more copies show how far one machine goes, not what more hardware would add.
 
 ### Benchmark
 

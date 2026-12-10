@@ -52,3 +52,23 @@ def test_the_qdrant_collection_is_made_sure_of_at_startup(monkeypatch):
         pass
 
     assert ensured == [server.config.pipeline.qdrant_collection]
+
+
+def test_headers_say_how_the_answer_was_made(monkeypatch):
+    report = QueryReport(question="q", path="cache_reuse", rows=[], answer="No results.")
+    report.stage_ms = {"jev": 210.0, "db_query": 35.0}
+    report.total_ms = 300.0
+    report.llm_calls = [{"input_tokens": 100, "output_tokens": 20}, {"input_tokens": 5, "output_tokens": None}]
+    report.jev = {"input_tokens": 900, "output_tokens": 3}
+    report.db_queries = [{"ms": 35.0, "wait_ms": 12.4}, {"ms": 1.0}]
+    monkeypatch.setattr(server, "run_query", lambda prompt, config: report)
+
+    response = TestClient(server.app).post("/query", json={"prompt": "what is the mmsi"})
+
+    assert response.headers["X-Answer-Path"] == "cache_reuse"
+    assert response.headers["X-LLM-Calls"] == "2"
+    assert response.headers["X-LLM-Tokens"] == "125"
+    assert response.headers["X-Jev-Calls"] == "1"
+    assert response.headers["X-Jev-Tokens"] == "903"
+    assert response.headers["X-DB-Wait-Ms"] == "12"
+    assert response.headers["Server-Timing"] == "jev;dur=210, db_query;dur=35, total;dur=300"

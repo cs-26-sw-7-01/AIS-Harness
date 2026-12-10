@@ -614,3 +614,15 @@ sql_generation = "direct"
 cache = true
 origin = false
 repeats = 5
+
+# The QoS experiments (deploy/qos/scale_experiment.py and window_experiment.py) run the backend with
+# this ablation (PIPELINE_ABLATION=qos): the paper's settings without validation, in a collection of
+# its own, since every run empties it.
+[ablations.qos]
+qdrant_collection = "sql_queries_qos"
+similarity_threshold = 0.65
+candidate_limit = 25
+jev_min_confidence = 0.7
+validate = false
+sql_generation = "plan"
+cache = true

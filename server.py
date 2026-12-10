@@ -6,6 +6,7 @@ Run it with:  uvicorn server:app
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import logging
+import os
 from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
@@ -37,6 +38,13 @@ logger = logging.getLogger(__name__)
 
 load_dotenv()
 config = load_config()
+# PIPELINE_ABLATION runs one of config.toml's [ablations.<name>] instead of [pipeline], so a load test
+# (deploy/qos/scale_experiment.py) runs the same settings as the benchmark without editing the file.
+if os.getenv("PIPELINE_ABLATION"):
+    name = os.environ["PIPELINE_ABLATION"]
+    if name not in config.ablations:
+        raise ValueError(f"PIPELINE_ABLATION names '{name}', but config.toml has no [ablations.{name}]")
+    config.pipeline = config.ablations[name].pipeline
 
 
 @asynccontextmanager
@@ -94,6 +102,11 @@ def how_it_was_answered(report: QueryReport) -> dict[str, str]:
         "X-Answer-Path": report.path,
         "X-LLM-Calls": str(len(report.llm_calls)),
         "X-Jev-Calls": "1" if "jev" in report.stage_ms else "0",  # Jev is asked only when Qdrant finds candidates
+        "X-LLM-Tokens": str(sum((call.get("input_tokens") or 0) + (call.get("output_tokens") or 0)
+                                for call in report.llm_calls)),
+        "X-Jev-Tokens": str(sum(report.jev.get(key) or 0 for key in ("input_tokens", "output_tokens"))
+                            if report.jev else 0),
+        "X-DB-Wait-Ms": f"{sum(query.get('wait_ms') or 0 for query in report.db_queries):.0f}",
         "Server-Timing": ", ".join(f"{stage};dur={ms:.0f}" for stage, ms in stages.items()),
     }
 

@@ -52,8 +52,10 @@ LOCAL_QDRANT_URL, LOCAL_DB_HOST = "http://qdrant:6333", "postgres"
 GOLDEN_DAYS = [f"2026-09-{day:02}" for day in range(8, 15)]
 REPORTS_PER_HOUR = 700_000  # about, in one hour of one day (README)
 # Python run in a backend pod, with the pipeline's own settings and Qdrant client.
-IN_BACKEND = ("from src.core.config import load_config; from src.caching.cache import ensure_collection, qdrant; "
-              "collection = load_config().pipeline.qdrant_collection; ")
+# The collection is the one the server uses: [pipeline]'s, or PIPELINE_ABLATION's when that is set (server.py).
+IN_BACKEND = ("import os; from src.core.config import load_config; from src.caching.cache import ensure_collection, "
+              "qdrant; config = load_config(); ablation = os.getenv('PIPELINE_ABLATION'); "
+              "collection = (config.ablations[ablation].pipeline if ablation else config.pipeline).qdrant_collection; ")
 # Categorical slots in their fixed order: a path keeps its color, the runs take theirs in order.
 PATHS = {"cache_reuse": ("from a stored template", "#2a78d6"), "generated": ("new SQL", "#eb6834"),
          "cache_fallback": ("template unusable, new SQL", "#1baf7a")}
@@ -183,9 +185,9 @@ def backend_settings() -> dict[str, str]:
 def check_local_and_ready(settings: dict[str, str]) -> None:
     """Every run empties the template cache, so it must be the cluster's own, never the team's.
     Also checks for Jev's key, for the backend image with the answer headers, and for the data."""
-    if settings.get("QDRANT_URL") != LOCAL_QDRANT_URL or settings.get("DB_HOST") != LOCAL_DB_HOST:
-        sys.exit("The backend uses the team's Qdrant and database. Every run empties the template cache, "
-                 "which would delete the team's templates: run `uv run deploy/cluster.py up --local` first.")
+    if settings.get("QDRANT_URL") != LOCAL_QDRANT_URL:
+        sys.exit("The backend uses the team's Qdrant. Every run empties the template cache, which would delete "
+                 "the team's templates: run `uv run deploy/cluster.py up --local-cache` (or --local) first.")
     if not settings.get("TYPESAFE_API_KEY"):
         sys.exit("TYPESAFE_API_KEY is not set in .env, and the cache needs Jev to pick templates.")
     has_headers = subprocess.run(["kubectl", "--context", CONTEXT, "exec", "deploy/backend", "--", "grep", "-q",
@@ -193,6 +195,9 @@ def check_local_and_ready(settings: dict[str, str]) -> None:
     if not has_headers:
         sys.exit("The backend does not say how it made its answers yet: rebuild it with "
                  "`uv run deploy/cluster.py up --local`.")
+    if settings.get("DB_HOST") != LOCAL_DB_HOST:
+        print("The backend uses the database from .env, which is assumed to hold the golden week.")
+        return
     hours = loaded_hours()
     if not hours:
         sys.exit("The golden questions are about 2026-09-08 to 2026-09-14, and none of those days is loaded: run "

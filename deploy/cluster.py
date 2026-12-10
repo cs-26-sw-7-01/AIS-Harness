@@ -3,6 +3,7 @@
     uv run deploy/cluster.py up                      build the images, create the cluster, deploy
     uv run deploy/cluster.py up --ollama gemma3:1b   the same, with this computer's Ollama as the LLM
     uv run deploy/cluster.py up --local              the same, with the database and Qdrant in the cluster
+    uv run deploy/cluster.py up --local-cache        Qdrant and the embedder in the cluster, the database from .env
     uv run deploy/cluster.py ingest                  load the newest 3 days of AIS data into the cluster's database
     uv run deploy/cluster.py ingest --last 7         the same, with the newest 7 days (or --from DAY --to DAY)
     uv run deploy/cluster.py ui                      open Headlamp, a web UI for the cluster
@@ -11,8 +12,10 @@
 
 The frontend is then on http://localhost:30030 and the backend on http://localhost:30080. The
 backend's settings come from .env, stored in the cluster as the Secret "backend-env". With --local,
-the database, Qdrant and the embedding service run in the cluster (deploy/k8s/local.yaml) in place
-of those in .env, and `ingest` fills the database (deploy/local/ingest.py). Running `up` again
+the database, Qdrant and the embedding service run in the cluster (deploy/k8s/local-db.yaml and
+local.yaml) in place of those in .env, and `ingest` fills the database (deploy/local/ingest.py).
+With --local-cache only Qdrant and the embedding service do, and the backend reads the group's
+database from .env: the QoS experiments empty the template cache, so it must be the cluster's own. Running `up` again
 rebuilds the images and restarts the copies with them. Needs Docker, kind and kubectl.
 """
 
@@ -49,8 +52,11 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     up_command = commands.add_parser("up", help="build the images, create the cluster if needed, deploy the app")
     up_command.add_argument("--ollama", metavar="MODEL", help="use this model on this computer's Ollama as the LLM")
-    up_command.add_argument("--local", action="store_true",
-                            help="run the database, Qdrant and the embedding service in the cluster too")
+    where = up_command.add_mutually_exclusive_group()
+    where.add_argument("--local", action="store_true",
+                       help="run the database, Qdrant and the embedding service in the cluster too")
+    where.add_argument("--local-cache", action="store_true",
+                       help="run Qdrant and the embedding service in the cluster, with the database from .env")
     ingest_command = commands.add_parser("ingest", help="load AIS data into the cluster's database (after up --local)")
     which_days = ingest_command.add_mutually_exclusive_group()
     which_days.add_argument("days", nargs="*", type=date.fromisoformat, default=[], help="days such as 2026-09-14")
@@ -70,7 +76,7 @@ def main() -> None:
     check_tools()
     check_docker()
     if args.command == "up":
-        up(args.ollama, args.local)
+        up(args.ollama, args.local, args.local_cache)
     elif args.command == "ingest":
         ingest(args)
     elif args.command == "ui":
@@ -81,12 +87,12 @@ def main() -> None:
         run("kind", "delete", "cluster", "--name", CLUSTER)
 
 
-def up(ollama_model: str | None, local: bool) -> None:
+def up(ollama_model: str | None, local: bool, local_cache: bool = False) -> None:
     if not (ROOT / ".env").exists():
         sys.exit("There is no .env yet: copy .env.example to .env and fill it in (see the README).")
     if ollama_model:
         check_ollama_model(ollama_model)
-    if local:
+    if local or local_cache:
         check_ollama_model(EMBED_MODEL)
     build_images()
     existed = cluster_exists()
@@ -96,8 +102,8 @@ def up(ollama_model: str | None, local: bool) -> None:
     settings = {}
     if ollama_model:
         settings.update(LLM_PROVIDER="ollama", LLM_MODEL=ollama_model, LLM_API_URL=HOST_OLLAMA_URL)
-    if local:
-        settings.update(start_local_services(restart=existed))
+    if local or local_cache:
+        settings.update(start_local_services(restart=existed, database=local))
     store_env_as_secret(settings)
     kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "app.yaml"))
     kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "headlamp.yaml"))
@@ -112,22 +118,29 @@ def up(ollama_model: str | None, local: bool) -> None:
         print("\nThe database is still empty: `uv run deploy/cluster.py ingest` loads AIS data into it.")
 
 
-def start_local_services(restart: bool) -> dict[str, str]:
-    """Starts the database, Qdrant and the embedding service in the cluster, and returns the
-    settings that point the backend at them."""
+def start_local_services(restart: bool, database: bool = True) -> dict[str, str]:
+    """Starts Qdrant, the embedding service and, with `database`, the database in the cluster, and
+    returns the settings that point the backend at them. Without `database` the backend keeps the
+    database from .env."""
     passwords = local_passwords()
+    workloads = ["statefulset/qdrant", "deployment/embedder"]
+    if database:
+        kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "local-db.yaml"))
+        workloads.insert(0, "statefulset/postgres")
     kubectl("apply", "-f", str(ROOT / "deploy" / "k8s" / "local.yaml"))
     if restart:
         kubectl("rollout", "restart", "deployment/embedder")  # it runs the backend image, which was rebuilt
-    for workload in ("statefulset/postgres", "statefulset/qdrant", "deployment/embedder"):
+    for workload in workloads:
         # The first time, the nodes download the database's and Qdrant's images.
         kubectl("rollout", "status", workload, "--timeout=600s")
-    return {
-        "DB_HOST": "postgres", "DB_PORT": "5432", "DB_NAME": "ais", "DB_USER": "app",
-        "DB_PASSWORD": passwords["APP_PASSWORD"],
+    settings = {
         "QDRANT_URL": "http://qdrant:6333", "QDRANT_API_KEY": passwords["QDRANT_API_KEY"],
         "EMBED_URL": "http://embedder:8000/embed",
     }
+    if database:
+        settings.update(DB_HOST="postgres", DB_PORT="5432", DB_NAME="ais", DB_USER="app",
+                        DB_PASSWORD=passwords["APP_PASSWORD"])
+    return settings
 
 
 def local_passwords() -> dict[str, str]:
