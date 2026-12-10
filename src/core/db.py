@@ -39,13 +39,14 @@ def pool() -> ConnectionPool:
     return connections
 
 
-def fetch_all(sql: str, purpose: str) -> list[tuple]:
+def fetch_all(sql: str, purpose: str, params: tuple | None = None) -> list[tuple]:
     """Runs one query and records it (purpose, time, row count) in the current report."""
     started = time.perf_counter()
     rows = None
     try:
         with pool().connection() as connection:
-            rows = connection.execute(sql).fetchall()
+            query = connection.execute(sql) if params is None else connection.execute(sql, params)
+            rows = query.fetchall()
         return rows
     finally:
         elapsed_ms = (time.perf_counter() - started) * 1000
@@ -62,23 +63,57 @@ def query_db(sql: str, purpose: str = "query") -> list[dict]:
     return [row[0] for row in fetch_all(wrapped, purpose)]
 
 
-# The three lists below never change while the server runs, so each is loaded only once.
-# Names and ship types come from the small `vessels` view (one row per vessel), which is
-# much faster than scanning every position report in ais_all.
+# These catalogs never change while the server runs, so each is loaded only once. The
+# `vessels` view has one row per vessel, which is much faster to scan than ais_all.
+
+def load_vessel_catalog(column: str, purpose: str) -> list[str]:
+    """Load distinct values from an explicitly allowed static text column."""
+    if column not in {"name", "ship_type", "cargo_type",
+                      "type_of_mobile", "position_fixing_device"}:
+        raise ValueError(f"'{column}' is not a vessel catalog column")
+    rows = fetch_all(
+        f"SELECT DISTINCT {column} FROM vessels "
+        f"WHERE {column} IS NOT NULL AND BTRIM({column}) <> '' ORDER BY {column}",
+        purpose,
+    )
+    return [row[0] for row in rows]
 
 @cache
 def load_vessel_names() -> list[str]:
-    rows = fetch_all("SELECT DISTINCT name FROM vessels WHERE name IS NOT NULL ORDER BY name", "load_vessel_names")
-    return [row[0] for row in rows]
+    return load_vessel_catalog("name", "load_vessel_names")
 
 
 @cache
 def load_ship_types() -> list[str]:
-    rows = fetch_all(
-        "SELECT DISTINCT ship_type FROM vessels WHERE ship_type IS NOT NULL ORDER BY ship_type",
-        "load_ship_types",
-    )
-    return [row[0] for row in rows]
+    return load_vessel_catalog("ship_type", "load_ship_types")
+
+
+@cache
+def load_cargo_types() -> list[str]:
+    return load_vessel_catalog("cargo_type", "load_cargo_types")
+
+
+@cache
+def load_type_of_mobile_values() -> list[str]:
+    return load_vessel_catalog("type_of_mobile", "load_type_of_mobile_values")
+
+
+@cache
+def load_position_fixing_devices() -> list[str]:
+    return load_vessel_catalog("position_fixing_device", "load_position_fixing_devices")
+
+
+def vessel_identifier_exists(field: str, value: str | int) -> bool:
+    """Check an explicitly parsed identifier using the view's indexed columns."""
+    columns = {"mmsi": "mmsi", "callsign": "callsign", "imo": "imo"}
+    column = columns.get(field)
+    if column is None:
+        raise ValueError(f"'{field}' is not an indexed vessel identifier")
+    return bool(fetch_all(
+        f"SELECT EXISTS (SELECT 1 FROM vessels WHERE {column} = %s)",
+        f"validate_vessel_{column}",
+        (value,),
+    )[0][0])
 
 
 @cache
@@ -105,8 +140,8 @@ TABLE_METADATA = """
         Class B transponder. Base stations, aids to navigation, SAR aircraft and emergency beacons
         were removed.
         A UNION ALL view over daily public tables named "aisdk-YYYY-MM-DD".
-        The data contains duplicate rows for the same vessel and timestamp, so results should be
-        deduplicated per vessel.
+        A vessel can have several rows for the same timestamp. List each vessel once
+        (deduplicate per vessel), but count position reports as rows.
 
         Columns:
         - ts_raw                  TIMESTAMP (no time zone)  When the position report was recorded

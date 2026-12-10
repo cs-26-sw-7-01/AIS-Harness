@@ -1,6 +1,6 @@
 """The text answer is written from the rows, in a fixed format."""
 
-from answer import format_answer
+from src.utils.answer import format_answer
 
 
 def test_a_single_row_is_reported_instead_of_claiming_no_match():

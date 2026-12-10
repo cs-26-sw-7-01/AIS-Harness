@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from src.core.db import TABLE_METADATA, query_db
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm, extract_json
 
 import logging
 
@@ -71,6 +71,7 @@ class ValidationResult:
     # that is the regenerated template, and that one is what gets stored in the cache.
     template: object
     corrected_question: str
+    errors: list[str]
 
 
 def validate(
@@ -93,7 +94,7 @@ def validate(
         try:
             rows = validate_attempt(sql, question, errors)
             logger.info("Validation succeeded on attempt %d (retries=%d)", attempt, retries)
-            return ValidationResult(sql, rows, retries, template, corrected_question)
+            return ValidationResult(sql, rows, retries, template, corrected_question, errors)
         except Exception as error:
             # Every failure counts: an LLM error, a bad reply, a database error or a verdict.
             logger.warning("Validation attempt %d failed: %s", attempt, error)
@@ -143,7 +144,7 @@ def decompose_question(question: str, errors: list[str]) -> DecomposedQuestion:
             "Correct the output accordingly:\n- " + "\n- ".join(errors) + "\n"
         )
     reply = prompt_llm(question, instruction, purpose="decompose_question")
-    return DecomposedQuestion.model_validate_json(strip_code_fences(reply))
+    return DecomposedQuestion.model_validate_json(extract_json(reply))
 
 
 def check_sql(question: str, decomposed: str, sql: str) -> str | None:
@@ -157,7 +158,7 @@ def check_sql(question: str, decomposed: str, sql: str) -> str | None:
         user_input=question, structured_user_input=decomposed, sql_query=sql, table_metadata=TABLE_METADATA
     )
     reply = prompt_llm(question, instruction, purpose="validate_sql")
-    checked = CheckedSql.model_validate_json(strip_code_fences(reply))
+    checked = CheckedSql.model_validate_json(extract_json(reply))
 
     validated_sql = one_line(checked.validated_sql)
     if not validated_sql:
@@ -181,7 +182,7 @@ def check_semantics(question: str, decomposed: str, sql: str, rows: list[dict]) 
         sql_data=json.dumps(rows, default=str)[:MAX_DATA_CHARS], sql_query=sql,
     )
     reply = prompt_llm(question, instruction, purpose="validate_semantics")
-    return SemanticsVerdict.model_validate_json(strip_code_fences(reply))
+    return SemanticsVerdict.model_validate_json(extract_json(reply))
 
 
 # ---- The LLM instructions ----
@@ -254,6 +255,9 @@ Database metadata describing the semantics of the columns:
 Rules:
 - If the query correctly answers the request, return the original query unchanged in
   "validated_sql" and set "error" to null.
+- Determine whether the request is for one specific vessel or for a set of vessels. Check that the SQL's scope matches that intent: it must not use a row limit or other restriction that would exclude requested vessels, and it must not broaden a request for one specific vessel into an unrelated set.
+- Do not assume that a query returns multiple rows just because it has no LIMIT, or that it returns one vessel per row. SQL structure alone cannot establish the actual result count.
+- If the request is ambiguous about the number of vessels, do not treat singular/plural wording alone as an exact count requirement.
 - If the query is wrong or cannot answer the request, return the original query unchanged
   in "validated_sql", set "error" to a concise description of the problem, and explain it
   in "reasoning". Do not rewrite, repair, or suggest replacement SQL.
@@ -309,6 +313,7 @@ Return exactly one JSON object with this structure:
 
 Rules:
 - nli_label must be exactly one of "entailment", "contradiction", or "neutral".
+- Determine whether the user requests one vessel or multiple vessels. Compare that request with the returned rows: flag results that contain too many vessels for a single-vessel request, or that are improperly limited when the user requests multiple vessels. Do not treat singular/plural wording alone as an exact row-count requirement when the question's intent is ambiguous.
 - reasoning must be a plain JSON string.
 - Both fields are required.
 - Do not return objects, arrays, or null for either field.

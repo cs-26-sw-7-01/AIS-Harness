@@ -28,7 +28,9 @@ def test_benchmark_run_answers_three_golden_questions(test_pipeline_config, tmp_
     questions = golden_questions(GOLDEN_IDS)
     provenance = main.collect_provenance()
 
-    main.run_once(tmp_path, "full", test_pipeline_config, 1, questions, len(questions), provenance)
+    # Confidence gating may correctly choose generation rather than historical reuse.
+    # Check answer data here; cache-route mechanics are covered by deterministic unit tests.
+    main.run_once(tmp_path, "full", test_pipeline_config, 1, questions, len(questions), provenance, check_origin=False)
 
     run_file = json.loads((tmp_path / "full/run-01/run-01.json").read_text())
     run, records = run_file["run"], run_file["questions"]
@@ -36,12 +38,14 @@ def test_benchmark_run_answers_three_golden_questions(test_pipeline_config, tmp_
     assert [record["outcome"]["error"] for record in records] == [None, None, None]
     assert all(record["outcome"]["rows"] > 0 and record["answer"] for record in records)
     assert records[0]["outcome"]["path"] == "generated", "the collection starts empty, so nothing can be reused"
+    assert records[0]["origin"] == "generated"
+    assert all(record["origin"] in {"generated", "cached"} for record in records)
+    assert [record["expected_origin"] for record in records] == [golden["expected_origin"] for golden in questions]
     assert records[0]["cache"]["template_stored"]
     assert run["qdrant_points_after"] >= 1
     # Every LLM call and database query is traced.
     assert records[0]["llm"]["calls"] >= 1 and records[0]["db"]["queries"] >= 1
-    # An LLM is involved, so not every answer is guaranteed to be right. Most should be.
-    assert run_file["summary"]["correct"] >= 2
+    assert run_file["summary"]["correct"] == len(questions)
     # The secrets from .env never end up in a results file.
     assert "api_key" not in json.dumps(run_file).lower()
 
@@ -59,6 +63,7 @@ def test_query_endpoint_answers_a_golden_question(test_pipeline_config, monkeypa
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["vessels"] == golden["expected_data"]
+    assert body["origin"] == golden["expected_origin"]
     assert "WADDENSTROOM" in body["answer"].upper()
 
 

@@ -16,7 +16,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 import src.caching.parameters as parameters
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm, extract_json
 from src.caching.parameters import Ambiguous, ExtractionError, NotFound
 from src.sql_generation.plan import PlanError
 
@@ -76,7 +76,7 @@ def fill_missing(question: str, template, resolved: dict[str, Any], unresolved: 
         raise PlanError(f"parameter extraction failed: {error}")
 
     try:
-        response = Response.model_validate_json(strip_code_fences(reply))
+        response = Response.model_validate_json(extract_json(reply))
     except ValidationError as error:
         raise PlanError(f"invalid parameter extraction response: {error}")
     names = {slot.name for slot in unresolved}
@@ -99,6 +99,9 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
     if not evidence.strip() or evidence not in question:
         raise PlanError(f"parameter '{slot.name}' lacks evidence in the question")
     value = check_value(slot.extractor, selection.value)
+
+    if slot.extractor == "name_fragment" and evidence.casefold().strip() != value.casefold():
+        raise PlanError("name fragment does not match its evidence")
 
     if slot.extractor in parameters.DATABASE_EXTRACTORS and value not in slot.candidates:
         raise PlanError(f"parameter '{slot.name}' is not a database candidate")

@@ -13,7 +13,12 @@ from src.core.config import Ablation, load_config
 from benchmark.report import QueryReport
 
 PIPELINE = load_config().pipeline
-GOLDEN = {"id": "q001", "question": "what is the mmsi of X", "expected_data": [{"mmsi": 1}]}
+GOLDEN = {
+    "id": "q001",
+    "question": "what is the mmsi of X",
+    "expected_data": [{"mmsi": 1}],
+    "expected_origin": "generated",
+}
 PROVENANCE = {
     "git": {"commit": "abc123", "dirty": False},
     "golden_file": "golden_sample.json",
@@ -72,7 +77,7 @@ def test_a_correct_answer_is_recorded_with_its_score_time_calls_and_rows():
     record = main.question_record(1, GOLDEN, PIPELINE, "2026-11-19T10:00:00+01:00", answered_report([{"mmsi": 1}]))
 
     assert list(record) == ["index", "id", "question", "started_at", "outcome", "time", "llm", "db", "cache",
-                            "validation", "sql", "answer", "data"]
+                            "validation", "sql", "answer", "origin", "expected_origin", "data"]
     assert record["outcome"] == {
         "status": "ok", "path": "generated", "passed": True, "correct": True,
         "rows": 1, "expected_rows": 1, "failed_stage": None, "error": None,
@@ -88,8 +93,9 @@ def test_a_correct_answer_is_recorded_with_its_score_time_calls_and_rows():
     assert (record["db"]["queries"], record["db"]["total_ms"]) == (1, 12.5)
     assert record["cache"]["qdrant_hit"] and not record["cache"]["jev_hit"]
     assert record["cache"]["jev"]["confidence"] == 0.4
-    assert record["validation"] == {"enabled": PIPELINE.validate, "retries": 1}
+    assert record["validation"] == {"enabled": PIPELINE.validate, "retries": 1, "errors": []}
     assert record["data"]["rows"] == [{"mmsi": 1}]
+    assert (record["origin"], record["expected_origin"]) == ("generated", "generated")
     assert main.status(record) == "correct"
 
 
@@ -101,6 +107,29 @@ def test_a_wrong_answer_is_ok_but_does_not_pass():
     assert main.status(record) == "wrong"
 
 
+def test_a_correct_row_with_an_unexpected_origin_does_not_pass():
+    golden = {**GOLDEN, "expected_origin": "generated"}
+    report = answered_report([{"mmsi": 1}], path="cache_reuse")
+    unchecked = main.question_record(1, golden, PIPELINE, "now", report)
+    checked = main.question_record(
+        1, golden, PIPELINE, "now", report, check_origin=True,
+    )
+
+    assert unchecked["outcome"]["passed"] is True
+    assert checked["data"]["rows"] == [{"mmsi": 1}]
+    assert checked["origin"] == "cached"
+    assert checked["outcome"]["passed"] is False
+
+
+def test_unknown_expected_origin_is_recorded_but_not_compared():
+    golden = {**GOLDEN, "expected_origin": None}
+    report = answered_report([{"mmsi": 1}], path="cache_reuse")
+    record = main.question_record(1, golden, PIPELINE, "now", report, check_origin=True)
+
+    assert (record["origin"], record["expected_origin"]) == ("cached", None)
+    assert record["outcome"]["passed"] is True
+
+
 def test_a_failed_question_records_the_stage_and_error_and_no_data():
     record = main.question_record(1, GOLDEN, PIPELINE, "now", failed_report())
 
@@ -109,6 +138,7 @@ def test_a_failed_question_records_the_stage_and_error_and_no_data():
         "rows": None, "expected_rows": 1, "failed_stage": "jev", "error": "jev: timeout",
     }
     assert (record["sql"], record["answer"], record["data"]) == (None, None, None)
+    assert record["origin"] is None
     assert (record["llm"]["input_tokens"], record["llm"]["output_tokens"]) == (None, None)
     assert main.status(record) == "error in jev"
 
@@ -168,7 +198,8 @@ def fakes(monkeypatch, tmp_path):
 
     The fake pipeline answers the first question right, the second wrong, and fails on the third.
     """
-    questions = [{"id": f"q{number}", "question": f"question {number}", "expected_data": [{"mmsi": 1}]}
+    questions = [{"id": f"q{number}", "question": f"question {number}", "expected_data": [{"mmsi": 1}],
+                  "expected_origin": "generated"}
                  for number in (1, 2, 3)]
     reports = {
         "question 1": lambda: answered_report([{"mmsi": 1}]),
@@ -187,14 +218,17 @@ def fakes(monkeypatch, tmp_path):
 
 def two_ablations() -> dict[str, Ablation]:
     no_validation = dataclasses.replace(PIPELINE, validate=False)
-    return {"full": Ablation(repeats=2, pipeline=PIPELINE), "no_validation": Ablation(repeats=1, pipeline=no_validation)}
+    return {
+        "full": Ablation(repeats=2, pipeline=PIPELINE, origin=True),
+        "no_validation": Ablation(repeats=1, pipeline=no_validation),
+    }
 
 
 def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
     matrix_dir = main.run_matrix(two_ablations(), reference="full", question_limit=None)
 
     assert matrix_dir.parent == tmp_path / "results"
-    files = sorted(str(path.relative_to(matrix_dir)) for path in matrix_dir.rglob("*") if path.is_file())
+    files = sorted(path.relative_to(matrix_dir).as_posix() for path in matrix_dir.rglob("*") if path.is_file())
     assert files == ["full/run-01/run-01.json", "full/run-02/run-02.json", "manifest.json",
                      "no_validation/run-01/run-01.json"]
     # Every run starts from an emptied collection.
@@ -207,7 +241,10 @@ def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
     assert (manifest["questions"], manifest["question_limit"]) == (3, None)
     assert manifest["order"] == [["full", "no_validation"], ["full"]]
     assert manifest["git"] == PROVENANCE["git"] and manifest["llm"] == PROVENANCE["llm"]
-    assert manifest["ablations"]["no_validation"] == {**dataclasses.asdict(PIPELINE), "validate": False}
+    assert manifest["ablations"]["full"] == {**dataclasses.asdict(PIPELINE), "origin": True}
+    assert manifest["ablations"]["no_validation"] == {
+        **dataclasses.asdict(PIPELINE), "validate": False, "origin": False,
+    }
     assert "arguments" not in manifest
 
     run_file = json.loads((matrix_dir / "full/run-02/run-02.json").read_text())
@@ -215,10 +252,11 @@ def test_a_matrix_writes_the_manifest_and_one_run_file_per_run(fakes, tmp_path):
     run = run_file["run"]
     assert (run["ablation"], run["run"], run["complete"]) == ("full", 2, True)
     assert (run["qdrant_points_before"], run["qdrant_points_after"]) == (0, 0)
-    assert run["config"] == dataclasses.asdict(PIPELINE)
+    assert run["config"] == {**dataclasses.asdict(PIPELINE), "origin": True}
     assert run["golden_sha256"] == PROVENANCE["golden_sha256"] and run["isolation"] == main.ISOLATION
     assert [question["id"] for question in run_file["questions"]] == ["q1", "q2", "q3"]
     assert [question["outcome"]["passed"] for question in run_file["questions"]] == [True, False, False]
+    assert [question["origin"] for question in run_file["questions"]] == ["generated", "cached", None]
     assert run_file["summary"]["paths"] == {"generated": 1, "cache_reuse": 1, "failed": 1}
 
 

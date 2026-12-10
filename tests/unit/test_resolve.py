@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from pydantic import BaseModel
 
+import src.core.db as db
 import src.caching.fill_missing as fill_missing
 import src.caching.parameters as parameters
 from src.caching.parameters import ExtractionError
@@ -68,6 +69,16 @@ def one_slot(extractor: str, value: Any = None, operator: str = "eq") -> FakeTem
                         operators={"slot": [operator]})
 
 
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("canonical", ["Dredging", "Dredging or underwater ops"])
+def test_dredger_qualifier_resolves_in_generated_and_cached_templates(monkeypatch, cached, canonical):
+    monkeypatch.setattr(db, "load_ship_types", lambda: [canonical])
+    typed = one_slot("ship_type_from_db", canonical)
+    assert resolve_parameters("how wide is the dredger SIF R", typed, cached=cached) == (
+        f"slot = '{canonical}'"
+    )
+
+
 QUESTION = "show vessel Aalborg near Kattegat with MMSI 219012345"
 GOOD_RESPONSE = {"compatible": True, "parameters": {
     "vessel": {"value": "Aalborg", "evidence": "Aalborg", "operator": None},
@@ -77,14 +88,25 @@ GOOD_RESPONSE = {"compatible": True, "parameters": {
 
 class Fakes:
     def __init__(self, monkeypatch, candidates: dict[str, list[str]], response: Any = None):
+        self.candidates = candidates
         self.requests = []
         self.response = json.dumps(response) if isinstance(response, dict) else response
         self.database_error = False
+        self.identifier_exists = True
 
         def database_candidates(question: str, extractor: str) -> list[str]:
             if self.database_error:
                 raise psycopg.OperationalError("database is down")
-            return candidates.get(extractor, [])
+            tokens = parameters.words(question)
+            return [
+                candidate for candidate in candidates.get(extractor, [])
+                if parameters.find_phrase(tokens, parameters.words(candidate))
+            ]
+
+        def vessel_identifier_exists(field: str, value: str | int) -> bool:
+            if self.database_error:
+                raise psycopg.OperationalError("database is down")
+            return self.identifier_exists
 
         def prompt_llm(prompt, instruction=None, *, purpose="", timeout=120):
             self.requests.append(json.loads(prompt))
@@ -93,6 +115,7 @@ class Fakes:
             return self.response
 
         monkeypatch.setattr(parameters, "database_candidates", database_candidates)
+        monkeypatch.setattr(db, "vessel_identifier_exists", vessel_identifier_exists)
         monkeypatch.setattr(fill_missing, "prompt_llm", prompt_llm)
 
 
@@ -214,11 +237,63 @@ def test_check_value_rejects_values_of_the_wrong_shape(extractor, supplied):
 
 
 def test_generated_values_skip_extraction(unique):
-    sql = resolve_parameters("find this vessel", one_slot("mmsi", 219012345), cached=False)
+    sql = resolve_parameters(
+        "find this vessel with MMSI 219012345",
+        one_slot("mmsi", 219012345),
+        cached=False,
+    )
     assert sql == "slot = 219012345"
     with pytest.raises(PlanError):
         resolve_parameters("find this vessel", one_slot("mmsi", "not an integer"), cached=False)
     assert unique.requests == []
+
+
+def test_generated_identifier_must_match_question_and_database(unique):
+    with pytest.raises(PlanError):
+        resolve_parameters(
+            "find the vessel with MMSI 219012345",
+            one_slot("mmsi", 219012346),
+            cached=False,
+        )
+
+    unique.identifier_exists = False
+    with pytest.raises(ExtractionError):
+        resolve_parameters(
+            "find the vessel with MMSI 219012345",
+            one_slot("mmsi", 219012345),
+            cached=False,
+        )
+
+
+def test_generated_database_values_must_be_named_in_the_question(unique):
+    unique.candidates["cargo_type_from_db"] = ["Category Y"]
+    sql = resolve_parameters(
+        "show vessels with cargo type category y",
+        one_slot("cargo_type_from_db", "category y"),
+        cached=False,
+    )
+    assert sql == "slot = 'Category Y'"
+
+    with pytest.raises(PlanError):
+        resolve_parameters(
+            "show cargo vessels",
+            one_slot("cargo_type_from_db", "Category Y"),
+            cached=False,
+        )
+
+
+def test_identifiers_must_exist_in_the_vessels_view(unique):
+    unique.identifier_exists = False
+    with pytest.raises(ExtractionError):
+        resolve_parameters(QUESTION, template(), cached=True)
+
+
+@pytest.mark.parametrize("extractor, question, expected", [
+    ("callsign", "which ship has call sign C6WU3", "C6WU3"),
+    ("imo", "find the vessel with IMO 9017769", "9017769"),
+])
+def test_cached_callsigns_and_imos_are_checked_in_the_view(unique, extractor, question, expected):
+    assert resolve_parameters(question, one_slot(extractor), cached=True) == f"slot = '{expected}'"
 
 
 def test_supplied_dates_must_not_form_a_reversed_range(unique):
@@ -284,7 +359,9 @@ def test_literal_zone_must_be_the_zone_in_the_question(monkeypatch):
 
 
 def test_generated_zone_value_becomes_the_database_spelling(monkeypatch):
-    zone_fakes(monkeypatch, {"Aalborg": ["AALBORG"], "ships near Aalborg": ["AALBORG"]})
+    zone_fakes(monkeypatch, {
+        "Aalborg": ["AALBORG"], "AALBORG": ["AALBORG"], "ships near Aalborg": ["AALBORG"],
+    })
     sql = resolve_parameters("ships near Aalborg", one_slot("zone_name_from_db", "Aalborg"), cached=False)
     assert sql == "slot = 'AALBORG'"
     with pytest.raises(PlanError):

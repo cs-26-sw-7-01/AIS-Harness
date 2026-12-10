@@ -1,7 +1,8 @@
 """Loads config.toml: the settings that are not secret.
 
 [pipeline] is the pipeline as the server runs it. Each [ablations.<name>] table is a variant
-for the benchmark: [pipeline] with only the listed keys changed, plus `repeats`.
+for the benchmark: [pipeline] with only the listed keys changed, plus `repeats` and the
+benchmark-only `origin` scoring switch.
 """
 
 import re
@@ -29,12 +30,12 @@ class PipelineConfig:
     similarity_threshold: Annotated[float, Field(ge=0, le=1)]
     # The Jev API accepts at most 254 candidates per request.
     candidate_limit: Annotated[int, Field(ge=1, le=254)]
-    jev_template_detail: Literal["select_only", "full"]
     jev_timeout_secs: Annotated[int, Field(ge=1)]
     # A Jev selection below this confidence is not reused; new SQL is generated instead.
     jev_min_confidence: Annotated[float, Field(ge=0, le=1)]
     validate: bool
     sql_generation: Literal["plan", "direct"]
+    cache: bool
 
 
 @dataclass(config=STRICT)
@@ -49,6 +50,8 @@ class BenchmarkConfig:
 class Ablation:
     repeats: Annotated[int, Field(ge=1)]
     pipeline: PipelineConfig
+    # Whether actual answer origins must match expected_origin in the golden set.
+    origin: bool = False
 
 
 @dataclass(config=STRICT)
@@ -77,17 +80,20 @@ def parse_config(text: str) -> Config:
 
 
 def resolve_ablation(name: str, pipeline: dict, overrides: dict) -> Ablation:
-    """One ablation is [pipeline] with the keys from its own table replaced, plus its repeats."""
+    """Resolve pipeline overrides, repeats and the optional origin-scoring switch."""
     # The name is used as a directory name in the benchmark results.
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         raise ValueError(f"ablation name '{name}' in config.toml may only contain letters, digits, '_' and '-'")
 
     settings = {**pipeline, **overrides}
     repeats = settings.pop("repeats", 1)
+    origin = settings.pop("origin", False)
+    if type(origin) is not bool:
+        raise ValueError(f"[ablations.{name}] origin must be a boolean, got {origin!r}")
     # Checked by hand, because Pydantic would quietly turn 2.0 or true into a whole number.
     if type(repeats) is not int or repeats < 1:
         raise ValueError(f"[ablations.{name}] repeats must be a whole number of at least 1, got {repeats}")
-    return Ablation(repeats=repeats, pipeline=PipelineConfig(**settings))
+    return Ablation(repeats=repeats, pipeline=PipelineConfig(**settings), origin=origin)
 
 
 def check_benchmark(benchmark: BenchmarkConfig, ablations: dict[str, Ablation]) -> None:

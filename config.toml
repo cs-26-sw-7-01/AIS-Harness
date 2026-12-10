@@ -14,14 +14,10 @@ qdrant_collection = "sql_queries"
 similarity_threshold = 0.65
 # Maximum number of stored templates sent to Jev (1-254).
 candidate_limit = 10
-# How each candidate template is described to Jev:
-#   "select_only" - intent and selected columns
-#   "full"        - intent, columns, filters, parameter slots, ordering and limit
-jev_template_detail = "full"
 jev_timeout_secs = 30
 # Jev selections below this confidence (0-1) are not reused; new SQL is generated instead.
 # 0 reuses every selection.
-# Full details expose fixed filters; confidence gating rejects uncertain column matches.
+# Full template details expose fixed filters; confidence gating rejects uncertain matches.
 # The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
 jev_min_confidence = 0.85
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.
@@ -31,15 +27,58 @@ validate = true
 #   "direct" - the LLM writes the SQL itself, with {{placeholders}} for parameters
 # The template cache holds one kind; erase Qdrant when switching on a server.
 sql_generation = "plan"
+# If the cache is used or not, used for measuring the baseline
+#   false - cache is not used, generation sql every time
+#   true  - cache is used, not neccessarily generating sql everytime
+cache = true
 
-# What `python benchmark.py` runs.
+# What `uv run -m benchmark.main` runs.
 [benchmark]
 # The ablations to run, in this order. Each name may be listed once.
-ablations = ["full", "no_validation"]
+# Tuning screen: 36 configurations x 2 repeats = 72 complete replays.
+# Earlier baseline and system ablations remain defined below but are not selected here.
+ablations = [
+    "tune_s050_c000_k10",
+    "tune_s050_c000_k25",
+    "tune_s050_c000_k254",
+    "tune_s050_c050_k10",
+    "tune_s050_c050_k25",
+    "tune_s050_c050_k254",
+    "tune_s050_c070_k10",
+    "tune_s050_c070_k25",
+    "tune_s050_c070_k254",
+    "tune_s050_c085_k10",
+    "tune_s050_c085_k25",
+    "tune_s050_c085_k254",
+    "tune_s065_c000_k10",
+    "tune_s065_c000_k25",
+    "tune_s065_c000_k254",
+    "tune_s065_c050_k10",
+    "tune_s065_c050_k25",
+    "tune_s065_c050_k254",
+    "tune_s065_c070_k10",
+    "tune_s065_c070_k25",
+    "tune_s065_c070_k254",
+    "tune_s065_c085_k10",
+    "tune_s065_c085_k25",
+    "tune_s065_c085_k254",
+    "tune_s080_c000_k10",
+    "tune_s080_c000_k25",
+    "tune_s080_c000_k254",
+    "tune_s080_c050_k10",
+    "tune_s080_c050_k25",
+    "tune_s080_c050_k254",
+    "tune_s080_c070_k10",
+    "tune_s080_c070_k25",
+    "tune_s080_c070_k254",
+    "tune_s080_c085_k10",
+    "tune_s080_c085_k25",
+    "tune_s080_c085_k254",
+]
 # Only the first N golden questions, for a quick and cheap test. Remove the line to run them all.
-limit = 10
+limit = 110
 # The ablation the others are compared with. Optional; the first one listed when left out.
-# reference = "full"
+reference = "tune_s065_c085_k10"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
 # Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
@@ -48,38 +87,515 @@ limit = 10
 # that ablation (default 1).
 # A name may only contain letters, digits, '_' and '-', because it becomes a directory name.
 
-# The pipeline exactly as the server runs it.
-[ablations.full]
-# repeats = 10
 
-[ablations.no_validation]
-validate = false
-
-# Previous cache policy, retained as an explicit benchmark control.
-[ablations.no_validation_select_jev]
-validate = false
-jev_template_detail = "select_only"
-jev_min_confidence = 0.0
-
-# Isolate confidence gating from the template-description change below.
-[ablations.no_validation_min_conf]
-validate = false
-jev_template_detail = "select_only"
+[ablations.baseline]
+validate = true
+similarity_threshold = 0.65
 jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+repeats = 5
+cache = false
 
-# Jev sees each template's filters, parameter slots, ordering and limit, not just its columns.
-[ablations.no_validation_full_jev]
-validate = false
-jev_template_detail = "full"
-jev_min_confidence = 0.0
 
-# As above, but low-confidence Jev selections generate new SQL instead of being reused.
-[ablations.no_validation_full_jev_min_conf]
+[ablations.no_validation_plan_single_candidate]
 validate = false
-jev_template_detail = "full"
-jev_min_confidence = 0.85
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = "plan"
+repeats = 5
 
-[ablations.direct_validation_jev_full]
+[ablations.validation_plan_single_candidate]
+validate = true
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = "plan"
+repeats = 5
+
+[ablations.no_validation_direct_single_candidate]
 validate = false
-jev_template_detail = "full"
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
 sql_generation = "direct"
+repeats = 5
+
+[ablations.validation_direct_single_candidate]
+validate = true
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 1
+sql_generation = "direct"
+repeats = 5
+
+
+
+[ablations.no_validation_plan_default_cache]
+validate = false
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+repeats = 5
+
+[ablations.validation_plan_default_cache]
+validate = true
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+repeats = 5
+
+[ablations.no_validation_direct_default_cache]
+validate = false
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "direct"
+repeats = 5
+
+[ablations.validation_direct_default_cache]
+validate = true
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "direct"
+repeats = 5
+
+
+
+[ablations.no_validation_plan_strict_cache]
+validate = false
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = "plan"
+repeats = 5
+
+[ablations.validation_plan_strict_cache]
+validate = true
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = "plan"
+repeats = 5
+
+[ablations.no_validation_direct_strict_cache]
+validate = false
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = "direct"
+repeats = 5
+
+[ablations.validation_direct_strict_cache]
+validate = true
+similarity_threshold = 0.80
+jev_min_confidence = 0.95
+candidate_limit = 25
+sql_generation = "direct"
+repeats = 5
+
+# Cache tuning screen: every combination of similarity, confidence and candidate limit.
+# Full Jev template detail is always used by this pipeline.
+# Controls: plan generation, validation on, cache on, answer-data scoring only.
+# Each replay resets only sql_queries_benchmark_tuning, leaving sql_queries alone.
+# Names: s065 = similarity 0.65, c085 = confidence 0.85, k10 = candidate limit 10.
+
+[ablations.tune_s050_c000_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c000_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c000_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.00
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c050_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.50
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c050_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.50
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c050_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.50
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c070_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.70
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c070_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.70
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c070_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.70
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c085_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c085_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.85
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s050_c085_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.50
+jev_min_confidence = 0.85
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c000_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.00
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c000_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.00
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c000_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.00
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c050_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.50
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c050_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.50
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c050_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.50
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c070_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.70
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c070_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.70
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c070_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.70
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c085_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c085_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s065_c085_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.65
+jev_min_confidence = 0.85
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c000_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.00
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c000_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.00
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c000_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.00
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c050_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.50
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c050_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.50
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c050_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.50
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c070_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.70
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c070_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.70
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c070_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.70
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c085_k10]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.85
+candidate_limit = 10
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c085_k25]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.85
+candidate_limit = 25
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2
+
+[ablations.tune_s080_c085_k254]
+qdrant_collection = "sql_queries_benchmark_tuning"
+similarity_threshold = 0.80
+jev_min_confidence = 0.85
+candidate_limit = 254
+sql_generation = "plan"
+validate = true
+cache = true
+origin = false
+repeats = 2

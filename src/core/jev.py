@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import httpx
 
-SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone"
+BASE_URL = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_MODEL = "jev-latest"
 # The Jev API accepts at most this many candidates per request.
 MAX_CANDIDATES = 254
@@ -23,8 +23,23 @@ INSTRUCTIONS = (
     "matching template when context distinguishes parameter roles, such as a vessel name from a "
     "zone name. Parameter values may differ from prior questions because slots are filled from the "
     "current question; do not treat them as fixed literals. Choose none if a required value is "
-    "absent, remains ambiguous even with context, requires multiple values in a single slot, or if "
+    "absent, remains ambiguous even with context, requires multiple values in a scalar slot, or if "
     "the requested result, filter, operator, ordering, count behavior, or limit differs. The "
+    "source and row meaning must also match: vessels returns one static record per vessel, "
+    "while ais_all returns AIS reports. Do not use a static vessel template for report history "
+    "or values at a requested time, or a report-count template to count vessels. "
+    "List slots accept every requested name/type alternative and may contain different values "
+    "and lengths in a new question. IN alternatives differ from AND constraints. Literal "
+    "substring CONTAINS differs from exact-name equality. Aggregates (AVG, COUNT DISTINCT), "
+    "grouping fields and their output columns must match; distinguish report counts from "
+    "distinct vessel counts and scalar averages from grouped averages. "
+    "Every-report history must not reuse a scalar latest-report lookup. Missing-value "
+    "predicates (IS NULL) differ from equality to a literal such as Unknown. The "
+    "vessels view can contain several vessels with the same name: absent an explicitly "
+    "requested result limit, reject templates that limit those matches to one row. The "
+    "question's vessel-type qualifiers require matching filters: 'passenger vessel X' needs "
+    "both name and Passenger ship_type filters. Reject a name-only template for such a question, "
+    "even when its intent sounds similar. The "
     "template returns exactly the columns it lists, each with its meaning in parentheses: it "
     "matches only if the question asks for every listed column and for no other column. A template "
     "that returns more, fewer, or different columns does not match, even when its intent sounds "
@@ -56,13 +71,13 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
 
     `candidates` maps each template id to a description of that template.
     """
-    api_key = os.getenv("TYPESAFE_API_KEY", "").strip()
+    api_key = os.getenv("TYPESAFE_API_KEY")
     if not api_key:
         raise ValueError("TYPESAFE_API_KEY must be set to call Jev")
     check_candidates(candidates)
 
     payload = {
-        "model": os.getenv("JEV_MODEL", "").strip() or DEFAULT_MODEL,
+        "model": os.getenv("JEV_MODEL") or DEFAULT_MODEL,
         "state": question,
         "questions": {
             QUESTION_ID: {
@@ -73,14 +88,14 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
         },
     }
     response = http.post(
-        SYSTEM_ONE_URL,
+        BASE_URL,
         json=payload,
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout_secs,
     )
     if not response.is_success:
         raise RuntimeError(f"TypeSafe System One API returned {response.status_code}: {response.text}")
-
+ 
     body = response.json()
     answer = body.get("answers", {}).get(QUESTION_ID)
     if answer is None:
@@ -97,7 +112,7 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
 
 
 def check_candidates(candidates: dict[str, str]) -> None:
-    """A bad candidate list is our own bug, so it fails before the paid API is called."""
+    """Checks the validity of the candidate list and max candidates is not over JEV limit."""
     if not candidates:
         raise ValueError("At least one query template candidate is required")
     if len(candidates) > MAX_CANDIDATES:

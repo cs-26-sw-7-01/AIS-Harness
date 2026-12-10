@@ -37,6 +37,24 @@ def exactly_one(values: list):
     return values[0]
 
 
+def extract_name_fragment(question: str) -> str:
+    """Read literal contains text; quoted fragments may include spaces/punctuation."""
+    matches = re.findall(
+        r"\bcontain(?:s|ing)?\s+(?:\"(.+?)\"(?=\s|[,;?.]|$)|'(.+?)'(?=\s|[,;?.]|$)|([^,;?.]+))",
+        question, flags=re.IGNORECASE,
+    )
+    fragments = []
+    for double, single, unquoted in matches:
+        if unquoted.startswith(('"', "'")):
+            raise ExtractionError("unclosed quoted name fragment")
+        fragment = double or single or re.split(
+            r"\s+(?:ignoring\s+case|case[- ]insensitive|ordered\s+by|in\s+ascending|in\s+descending)\b",
+            unquoted, maxsplit=1, flags=re.IGNORECASE,
+        )[0]
+        fragments.append(fragment.strip())
+    return exactly_one(fragments)
+
+
 # ---- Splitting text into words ----
 
 # A number (with an optional minus sign and decimals) or a run of letters and digits.
@@ -334,7 +352,21 @@ def usable_zone_spellings(zones: dict[str, list[str]]) -> dict[str, list[str]]:
     return {name: [alias for alias in aliases if len(alias) >= 3] for name, aliases in zones.items()}
 
 
-DATABASE_EXTRACTORS = {"vessel_name_from_db", "ship_type_from_db", "zone_name_from_db"}
+DATABASE_EXTRACTORS = {
+    "vessel_name_from_db",
+    "ship_type_from_db",
+    "cargo_type_from_db",
+    "type_of_mobile_from_db",
+    "position_fixing_device_from_db",
+    "zone_name_from_db",
+}
+
+# Common vessel-type wording differs from the AIS catalog label. Aliases only apply
+# when the corresponding canonical value actually exists in the database catalog.
+SHIP_TYPE_ALIASES = {
+    "Dredging": ["dredger", "dredgers", "dredging vessel", "dredging ship"],
+    "Dredging or underwater ops": ["dredger", "dredgers", "dredging vessel", "dredging ship"],
+}
 
 
 def database_candidates(question: str, extractor: str) -> list[str]:
@@ -346,7 +378,13 @@ def database_candidates(question: str, extractor: str) -> list[str]:
     if extractor == "vessel_name_from_db":
         known = {name: [] for name in db.load_vessel_names()}
     elif extractor == "ship_type_from_db":
-        known = {ship_type: [] for ship_type in db.load_ship_types()}
+        known = {ship_type: SHIP_TYPE_ALIASES.get(ship_type, []) for ship_type in db.load_ship_types()}
+    elif extractor == "cargo_type_from_db":
+        known = {cargo_type: [] for cargo_type in db.load_cargo_types()}
+    elif extractor == "type_of_mobile_from_db":
+        known = {value: [] for value in db.load_type_of_mobile_values()}
+    elif extractor == "position_fixing_device_from_db":
+        known = {value: [] for value in db.load_position_fixing_devices()}
     elif extractor == "zone_name_from_db":
         known = usable_zone_spellings(db.load_zone_names())
     else:

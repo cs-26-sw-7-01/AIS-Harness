@@ -1,7 +1,7 @@
 """What one run of the pipeline reports back, and the trace of where its time went.
 
-The server only uses the rows and the answer. The benchmark also records which path the
-question took, what the cache did, and every LLM call and database query.
+The server returns the rows, answer and answer origin. The benchmark also records which path
+the question took, what the cache did, and every LLM call and database query.
 
 While `pipeline.run_query` runs, its report is the "current report". `llm.prompt_llm` and
 `db.query_db` add one entry per call with `record_llm_call` and `record_db_query`, so they
@@ -13,12 +13,16 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Literal
+
+AnswerOrigin = Literal["cached", "generated", "unanswerable"]
 
 
 @dataclass
 class QueryReport:
     question: str
-    # Which way the question went: "cache_reuse", "cache_fallback", "generated" or "failed".
+    # Which way the question went: "cache_reuse", "cache_fallback", "generated",
+    # "unanswerable" (no trustworthy answer for this question) or "failed".
     path: str = "failed"
     sql: str = ""
     rows: list[dict] = field(default_factory=list)
@@ -42,6 +46,7 @@ class QueryReport:
     template_stored: bool = False
     template_not_stored_reason: str | None = None
     validation_retries: int = 0
+    validation_errors: list[str] = field(default_factory=list)
 
     # Where the time went. `stage_ms` is the total per stage name, `spans` lists the stages
     # in the order they ran: {stage, ms}.
@@ -52,6 +57,15 @@ class QueryReport:
     # One entry per database query: {purpose, stage, ms, ok, rows}.
     db_queries: list[dict] = field(default_factory=list)
     total_ms: float = 0.0
+
+    @property
+    def origin(self) -> AnswerOrigin | None:
+        """The answer's pipeline origin, or None when the pipeline failed."""
+        if self.path in {"cache_reuse", "cache_fallback"}:
+            return "cached"
+        if self.path in {"generated", "unanswerable"}:
+            return self.path
+        return None
 
     @contextmanager
     def stage(self, name: str):

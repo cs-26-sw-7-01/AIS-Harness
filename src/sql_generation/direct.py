@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from src.core.db import TABLE_METADATA
-from src.core.llm import prompt_llm, strip_code_fences
+from src.core.llm import prompt_llm, extract_json
 from src.sql_generation.plan import STRICT, Parameter, PlanError
 
 import logging
@@ -51,6 +51,8 @@ class DirectTemplate(BaseModel):
         names = set()
         extractors = set()
         for parameter in self.parameters:
+            if parameter.extractor in ("vessel_names_from_db", "ship_types_from_db"):
+                raise PlanError("list extractors are supported only in query plans")
             if parameter.name in names:
                 raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
             if parameter.extractor in extractors:
@@ -96,10 +98,8 @@ class DirectTemplate(BaseModel):
             parameter.value = None
         return template
 
-    def describe_for_jev(self, detail: str) -> str:
-        """What Jev sees of the template, see `jev_template_detail` in config.toml."""
-        if detail == "select_only":
-            return f"Select {self.select_list()}"
+    def describe_for_jev(self) -> str:
+        """A full description of the template for Jev."""
         parameters = ", ".join(f"{{{{{parameter.name}}}}}: {parameter.extractor}" for parameter in self.parameters)
         return f"SQL: {self.sql}; parameters: [{parameters}]"
 
@@ -126,17 +126,6 @@ class DirectTemplate(BaseModel):
     def sample_values(self) -> dict[str, Any]:
         """Stand-in values, so the SQL can be parsed before the real values are known."""
         return {parameter.name: sample_value(parameter.extractor) for parameter in self.parameters}
-
-    def select_list(self) -> str:
-        """The selected expressions, for describing the template to Jev."""
-        try:
-            statements = sqlglot.parse(self.substitute(self.sample_values()), read="postgres")
-        except (PlanError, sqlglot.errors.SqlglotError):
-            return "unknown"
-        if len(statements) != 1 or not isinstance(statements[0], exp.Select):
-            return "unknown"
-        return ", ".join(expression.sql(dialect="postgres") for expression in statements[0].expressions)
-
 
 def placeholders(sql: str) -> list[tuple[str, int, int]]:
     """Every placeholder in the SQL as (name, start, end), where sql[start:end] is "{{name}}"."""
@@ -257,7 +246,7 @@ def generate_sql(question: str, errors: Sequence[str] = ()) -> tuple[DirectTempl
             "Generate a new query template that addresses them:\n- " + "\n- ".join(errors)
         )
     reply = prompt_llm(question, instruction, purpose="generate_sql")
-    generated = GeneratedSql.model_validate_json(strip_code_fences(reply))
+    generated = GeneratedSql.model_validate_json(extract_json(reply))
 
     logger.info("New generated template: %s", generated.query_template)
     
@@ -287,11 +276,24 @@ database schema below.
 
 Interpreting the question:
 - Apply only the conditions the user explicitly asks for.
+- Preserve vessel-type qualifiers alongside names or identifiers. "The passenger vessel X"
+  requires name=X AND ship_type='Passenger'; "the cargo ship X" also needs ship_type='Cargo'.
+  Names can be shared by vessels of different types; keep every requested constraint.
+- "Which vessel has IMO ..." or "which ship has call sign ..." asks for the vessel name,
+  not every column. Select name and filter on the requested identifier.
+- Use vessels for static vessel attributes, vessel lists and vessel counts without report
+  time/history constraints. It contains one representative static record per MMSI and
+  normalizes unknown static text values to NULL. Use ais_all for positions, speed, dates,
+  voyage fields (including draught, destination and ETA), report counts/history and mixed
+  static/report queries. Do not remove requested report constraints to use vessels.
 - Return the fields the user asks for; when the user asks to list reports without naming fields,
   return whole reports, and when the user asks how many reports match, return the count.
 - Order results only when the user asks for an ordering; "fastest" means highest sog first.
-- Limit the number of results only when the user asks for a number of results, or to one row
-  for a singular lookup of one vessel's value, such as the MMSI of a named vessel.
+- For queries over vessels, limit results only when the user explicitly asks for a number
+  of results. Names, call signs and IMO numbers can match multiple MMSIs: return every
+  matching vessel, even for singular wording. Do not use LIMIT 1 or DISTINCT to hide matches.
+- For queries over ais_all, use a requested result limit, or one row for a singular lookup
+  of one vessel's representative value.
 - A question about one vessel at a time given to the minute means the newest report within
   that minute.
 - A named place such as Aalborg or Kattegat is a zone; "in" or "near" it means within the zone's
@@ -301,8 +303,11 @@ Interpreting the question:
 
 Parameters: values that come from the question are placeholders, so the template can be reused
 for similar questions with other values. Supported extractors:
-- vessel_name_from_db: one known vessel name (ais_all.name)
-- ship_type_from_db: one known ship type (ais_all.ship_type)
+- vessel_name_from_db: one known vessel name (vessels.name)
+- ship_type_from_db: one known ship type (vessels.ship_type)
+- cargo_type_from_db: one known cargo type (vessels.cargo_type)
+- type_of_mobile_from_db: one known AIS transponder class (vessels.type_of_mobile)
+- position_fixing_device_from_db: one known device (vessels.position_fixing_device)
 - zone_name_from_db: one known zone name (zone.name)
 - mmsi: one nine-digit MMSI explicitly labeled in the question
 - callsign: one radio call sign explicitly labeled in the question, written in upper case
@@ -318,6 +323,8 @@ Placeholder rules:
   for an identifier, operator, keyword or LIMIT.
 - Every declared parameter must appear in the SQL, and every placeholder must be declared.
 - Use at most one parameter per extractor; keep any extra values of that kind as SQL literals.
+- Use the matching *_from_db extractor for name, ship_type, cargo_type, type_of_mobile,
+  position_fixing_device and zone values. These values must match the database catalog.
 - A number parameter must be compared directly with a column (=, <>, >, >=, <, <=).
 - A place must always be a zone_name_from_db parameter, never a fixed literal.
 - Set "value" to the value from this question. Dates use YYYY-MM-DD for a whole date,

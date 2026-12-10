@@ -1,0 +1,9 @@
+SIMPLIFY
+
+
+
+
+
+5. Variable navne skal være consistent - description, plan, parameter osv. Tjek desuden om de giver mening
+6. resolve.py - clear comments on each function / blocks responsibility. Simplification if possible
+7.

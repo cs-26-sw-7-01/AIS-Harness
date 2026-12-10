@@ -62,15 +62,18 @@ def run_matrix(ablations: dict[str, Ablation], reference: str, question_limit: i
         "isolation": ISOLATION,
         "order": order,
         **provenance,
-        # Each ablation's settings after its overrides were applied to [pipeline].
-        "ablations": {name: asdict(ablation.pipeline) for name, ablation in ablations.items()},
+        # Each ablation's pipeline settings and benchmark-only origin scoring switch.
+        "ablations": {name: ablation_config(ablation) for name, ablation in ablations.items()},
     }
     save(matrix_dir / "manifest.json", manifest)
 
     for round_number, names in enumerate(order, start=1):
         for name in names:
             print(f"\n=== {name}, run {round_number} of {repeats[name]} ===")
-            run_once(matrix_dir, name, ablations[name].pipeline, round_number, golden_set, question_limit, provenance)
+            run_once(
+                matrix_dir, name, ablations[name].pipeline, round_number, golden_set,
+                question_limit, provenance, ablations[name].origin,
+            )
 
     manifest["finished_at"] = now()
     manifest["complete"] = True
@@ -101,7 +104,7 @@ def run_order(repeats: dict[str, int]) -> list[list[str]]:
 
 def run_once(
     matrix_dir: Path, name: str, config: PipelineConfig, run: int,
-    golden_set: list[dict], question_limit: int | None, provenance: dict,
+    golden_set: list[dict], question_limit: int | None, provenance: dict, check_origin: bool = False,
 ) -> dict:
     """An empty Qdrant collection, then the golden questions in file order.
 
@@ -126,7 +129,7 @@ def run_once(
             "complete": False,
             "question_limit": question_limit,
             **provenance,
-            "config": asdict(config),
+            "config": {**asdict(config), "origin": check_origin},
             "isolation": ISOLATION,
             "total_ms": 0.0,
             "qdrant_points_before": qdrant_points(config.qdrant_collection),
@@ -141,7 +144,7 @@ def run_once(
     for index, golden in enumerate(golden_set, start=1):
         started_at = now()
         report = run_query(golden["question"], config)
-        record = question_record(index, golden, config, started_at, report)
+        record = question_record(index, golden, config, started_at, report, check_origin)
         print(f"[{index:>3}/{len(golden_set)}] {golden['id']} {record['time']['total_ms']:>9.0f} ms  "
               f"{record['outcome']['path']:<14} {status(record)}")
 
@@ -214,14 +217,19 @@ def add_to_summary(summary: dict, record: dict) -> None:
 
 # ---- What a run file keeps about one question ----
 
-def question_record(index: int, golden: dict, config: PipelineConfig, started_at: str, report: QueryReport) -> dict:
+def question_record(
+    index: int, golden: dict, config: PipelineConfig, started_at: str, report: QueryReport,
+    check_origin: bool = False,
+) -> dict:
     """Outcome and score, where the time went, the LLM calls and database queries, the cache
     decisions, and the rows that came back (so the result can be scored again later).
     """
     expected = golden["expected_data"]
+    expected_origin = golden["expected_origin"]
     failed = report.error is not None
     data = None if failed else scoring.stored_rows(report.rows)
-    passed = scoring.passes(expected, data)
+    origin = None if failed else report.origin
+    passed = scoring.passes(expected, data, expected_origin if check_origin else None, origin)
 
     outcome = {
         "status": "error" if failed else "ok",
@@ -229,7 +237,7 @@ def question_record(index: int, golden: dict, config: PipelineConfig, started_at
         "path": "failed" if failed else report.path,
         # A question that failed with an error does not pass.
         "passed": passed,
-        # Rows match expected_data exactly. None when the question failed. Read by analysis/plot_run.py.
+        # Returned rows, stored for rescoring. None when the question failed.
         "correct": None if failed else passed,
         "rows": None if failed else data["row_count"],
         "expected_rows": len(expected),
@@ -279,9 +287,11 @@ def question_record(index: int, golden: dict, config: PipelineConfig, started_at
             "template_stored": report.template_stored,
             "template_not_stored_reason": report.template_not_stored_reason,
         },
-        "validation": {"enabled": config.validate, "retries": 0 if failed else report.validation_retries},
+        "validation": {"enabled": config.validate, "retries": 0 if failed else report.validation_retries, "errors": report.validation_errors},
         "sql": None if failed else report.sql,
         "answer": None if failed else report.answer,
+        "origin": origin,
+        "expected_origin": expected_origin,
         "data": data,
     }
 
@@ -302,6 +312,11 @@ def sum_tokens(calls: list[dict], key: str) -> int | None:
 
 def round_ms(ms: float) -> float:
     return round(ms, 3)
+
+
+def ablation_config(ablation: Ablation) -> dict:
+    """The settings stored in a result manifest, including benchmark-only options."""
+    return {**asdict(ablation.pipeline), "origin": ablation.origin}
 
 
 # ---- Provenance: what a result depends on besides the ablation's own settings ----

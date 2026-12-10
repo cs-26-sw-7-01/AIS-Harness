@@ -39,6 +39,83 @@ def sql_for(plan_json: str) -> str:
 
 # ---- Parsing the LLM reply ----
 
+@pytest.mark.parametrize("suffix", ["\nThis plan returns the requested speed.", "\n```\nExplanation."])
+def test_plan_recovers_complete_json_with_trailing_prose(monkeypatch, suffix):
+    reply = json.dumps({"corrected_question": "q", "query_plan": {"intent": "i", "all": True}})
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: reply + suffix)
+    plan, _ = generate_plan("q")
+    assert build_sql(plan) == "SELECT * FROM ais_all"
+
+
+def test_malformed_json_retries_once_and_still_validates_schema(monkeypatch):
+    replies = iter(['{"truncated":', json.dumps({"corrected_question": "q", "query_plan": {"invented": True}})])
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: next(replies))
+    with pytest.raises(ValidationError):
+        generate_plan("q")
+
+
+def test_malformed_json_retry_is_bounded(monkeypatch):
+    calls = []
+    def malformed(*a, **k):
+        calls.append(k)
+        return '{"truncated":'
+    monkeypatch.setattr(plan_module, "prompt_llm", malformed)
+    with pytest.raises(json.JSONDecodeError):
+        generate_plan("q")
+    assert len(calls) == 2
+
+
+def test_multiple_json_payloads_are_rejected(monkeypatch):
+    reply = json.dumps({"corrected_question": "q", "query_plan": {"intent": "i", "all": True}})
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *a, **k: reply + '\n{}')
+    with pytest.raises(ValueError, match="single JSON object"):
+        generate_plan("q")
+
+
+@pytest.mark.parametrize("operator,sql_operator", [("is_null", "IS NULL"), ("is_not_null", "IS NOT NULL")])
+def test_null_predicates_round_trip_as_templates(operator, sql_operator):
+    plan = make_plan(source="vessels", parameters=[], select=[], count=True,
+                     filters=[{"field": "imo", "operator": operator}])
+    plan.check()
+    stored = QueryPlan.model_validate_json(plan.reusable_template().model_dump_json())
+    assert stored.to_sql({}) == f"SELECT COUNT(*) FROM vessels WHERE imo {sql_operator}"
+    assert f"imo {sql_operator}" in stored.describe_for_jev()
+
+
+@pytest.mark.parametrize("condition", [
+    {"field": "zone", "operator": "is_null"},
+    {"field": "imo", "operator": "is_null", "value": "Unknown"},
+    {"field": "imo", "operator": "is_not_null", "parameter": "vessel_name"},
+])
+def test_invalid_null_predicates_are_rejected(condition):
+    plan = make_plan(parameters=[], filters=[condition])
+    with pytest.raises(PlanError):
+        plan.check()
+
+
+def test_history_preserves_minute_reports_without_changing_scalar_lookup():
+    plan = make_plan(parameters=[], select=["ts_raw", "sog"], filters=[
+        {"field": "mmsi", "operator": "eq", "value": 219022903},
+        {"field": "ts_raw", "operator": "eq", "value": "2026-09-10T12:01"},
+    ])
+    assert build_sql(plan).endswith("ORDER BY ts_raw DESC LIMIT 1")
+    history = plan.model_copy(update={"report_history": True})
+    history.check()
+    sql = history.to_sql({})
+    assert "LIMIT" not in sql and "GROUP BY" not in sql and "DISTINCT" not in sql
+    assert "ORDER BY" not in sql
+    assert "report_history: true" in history.describe_for_jev()
+    assert "report_history: true" in history.reusable_template().describe_for_jev()
+    history.order_by = plan_module.OrderBy(field="ts_raw", direction="asc")
+    assert history.to_sql({}).endswith("ORDER BY ts_raw ASC")
+
+
+@pytest.mark.parametrize("changes", [{"source": "vessels"}, {"count": True, "select": []}])
+def test_history_rejects_non_report_queries(changes):
+    plan = make_plan(report_history=True, **changes)
+    with pytest.raises(PlanError, match="report_history"):
+        plan.check()
+
 def test_generate_plan_parses_the_reply_even_inside_code_fences(monkeypatch):
     reply = {"corrected_question": " Show me cargo ships. ", "query_plan": {
         "intent": "List cargo vessels", "filters": [{"field": "ship_type", "operator": "eq", "value": "Cargo"}]}}
@@ -63,7 +140,7 @@ def test_generate_plan_tells_the_llm_why_the_last_attempt_failed(monkeypatch):
 
     assert instructions[0] == plan_module.PLAN_INSTRUCTION
     assert instructions[1] == plan_module.PLAN_INSTRUCTION + (
-        "\n\nThe previous validation attempt failed with these errors. "
+        "\n\n IMPORTANT: The previous validation attempt failed with these errors. "
         "Generate a new plan that addresses them:\n- first error\n- second error"
     )
 
@@ -197,6 +274,143 @@ def test_keeps_the_requested_limit_while_filling_in_one_number():
 ])
 def test_builds_simple_queries(plan_json, sql):
     assert sql_for(plan_json) == sql
+
+
+# ---- Static vessel information versus report-level data ----
+
+def test_static_dimensions_use_the_view_without_report_aggregation():
+    plan = make_plan(
+        source="vessels", select=["length", "width"], limit=1,
+        parameters=[{"name": "mmsi", "extractor": "mmsi"}],
+        filters=[{"field": "mmsi", "operator": "eq", "parameter": "mmsi"}],
+    )
+    plan.check()
+    assert plan.to_sql({"mmsi": 219012345}) == (
+        "SELECT length, width FROM vessels WHERE mmsi = 219012345 LIMIT 1"
+    )
+    stored = QueryPlan.model_validate_json(plan.reusable_template().model_dump_json())
+    assert stored.source == "vessels"
+    assert stored.to_sql({"mmsi": 219573000}) == (
+        "SELECT length, width FROM vessels WHERE mmsi = 219573000 LIMIT 1"
+    )
+
+
+def test_static_lists_counts_and_ordering_use_one_row_per_vessel():
+    assert sql_for('{"source":"vessels","select":["mmsi","length"],'
+                   '"filters":[{"field":"length","operator":"gt","value":200}],'
+                   '"order_by":{"field":"length","direction":"desc"},"limit":10}') == (
+        "SELECT mmsi, length FROM vessels WHERE length > 200 AND length IS NOT NULL ORDER BY length DESC LIMIT 10"
+    )
+    assert sql_for('{"source":"vessels","count":true,'
+                   '"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}]}') == (
+        "SELECT COUNT(*) FROM vessels WHERE ship_type = 'Cargo'"
+    )
+    assert sql_for('{"source":"vessels","all":true}') == "SELECT * FROM vessels"
+
+
+@pytest.mark.parametrize("field, value", [("name", "CHRISTINE"), ("callsign", "OZCU"), ("imo", "9017769")])
+def test_static_identifier_lookups_keep_every_matching_vessel(field, value):
+    plan = QueryPlan.model_validate({
+        "source": "vessels", "intent": "Find a vessel MMSI by vessel name", "select": ["mmsi"],
+        "filters": [{"field": field, "operator": "eq", "value": value}],
+    })
+    sql = build_sql(plan)
+    assert plan.effective_limit() is None
+    assert sql == f"SELECT mmsi FROM vessels WHERE {field} = '{value}'"
+    assert "limit: none;" in plan.describe_for_jev()
+
+
+def test_static_name_queries_keep_requested_ordering_and_explicit_limits():
+    plan = QueryPlan.model_validate({
+        "source": "vessels", "select": ["size_a"],
+        "filters": [{"field": "name", "operator": "eq", "value": "CHRISTINE"}],
+        "order_by": {"field": "name", "direction": "asc"},
+    })
+    assert build_sql(plan) == (
+        "SELECT size_a FROM vessels WHERE name = 'CHRISTINE' AND name IS NOT NULL ORDER BY name ASC"
+    )
+    limited = plan.model_copy(update={"limit": 1})
+    assert build_sql(limited).endswith("ORDER BY name ASC LIMIT 1")
+
+
+def test_generated_static_examples_do_not_teach_inferred_limits():
+    for line in plan_module.PLAN_INSTRUCTION.splitlines():
+        if line.startswith("Answer: "):
+            plan = json.loads(line.removeprefix("Answer: "))["query_plan"]
+            if plan.get("source") == "vessels":
+                assert plan["limit"] is None
+
+
+def test_static_name_lookup_preserves_a_requested_ship_type_qualifier():
+    plan = QueryPlan.model_validate({
+        "source": "vessels", "intent": "Find call signs for passenger vessels of a requested name",
+        "select": ["callsign"], "parameters": [{"name": "vessel_name", "extractor": "vessel_name_from_db"}],
+        "filters": [{"field": "name", "operator": "eq", "parameter": "vessel_name"},
+                    {"field": "ship_type", "operator": "eq", "value": "Passenger"}],
+    })
+    plan.check()
+    assert plan.to_sql({"vessel_name": "LANGELAND"}) == (
+        "SELECT callsign FROM vessels WHERE name = 'LANGELAND' AND ship_type = 'Passenger'"
+    )
+    assert 'ship_type = (literal "Passenger")' in plan.describe_for_jev()
+
+
+@pytest.mark.parametrize("field", [
+    "ts_raw", "latitude", "longitude", "zone", "nav_status", "rot", "sog", "cog",
+    "heading", "draught", "destination", "eta",
+])
+@pytest.mark.parametrize("use", ["select", "filter", "order"])
+def test_the_view_rejects_report_fields_everywhere_before_sql_execution(field, use):
+    plan = make_plan(source="vessels")
+    if use == "select":
+        plan.select = [field]
+    elif use == "filter":
+        # Parameterized filters must be checked before their values are extracted too.
+        plan.filters[0].field = field
+    else:
+        plan = plan.model_copy(update={"order_by": plan_module.OrderBy(field=field, direction="desc")})
+    with pytest.raises(PlanError, match="vessels only supports static fields"):
+        build_sql(plan)
+
+
+def test_a_parameterized_time_filter_cannot_be_used_with_the_view():
+    plan = make_plan(
+        source="vessels", parameters=[{"name": "date", "extractor": "explicit_date"}],
+        filters=[{"field": "ts_raw", "operator": "eq", "parameter": "date"}],
+    )
+    with pytest.raises(PlanError, match="use ais_all for: ts_raw"):
+        plan.check()
+
+
+def test_old_templates_and_explicit_report_queries_keep_their_source():
+    assert make_plan().source == "ais_all"
+    assert sql_for('{"source":"ais_all","count":true,'
+                   '"filters":[{"field":"ship_type","operator":"eq","value":"Cargo"}]}') == (
+        "SELECT COUNT(*) FROM ais_all WHERE ship_type = 'Cargo'"
+    )
+    historical = sql_for('{"source":"ais_all","select":["length"],"filters":['
+                         '{"field":"mmsi","operator":"eq","value":219012345},'
+                         '{"field":"ts_raw","operator":"eq","value":"2026-09-08T20:00"}]}')
+    assert "FROM ais_all" in historical
+    assert historical.endswith("ORDER BY ts_raw DESC LIMIT 1")
+
+
+def test_unknown_sources_are_rejected():
+    with pytest.raises(ValidationError):
+        QueryPlan.model_validate({"source": "vessels; DROP TABLE ais_all", "all": True})
+
+
+def test_generate_plan_accepts_a_static_source_and_explains_it_to_jev(monkeypatch):
+    reply = {"corrected_question": "Show cargo ships.", "query_plan": {
+        "source": "vessels", "intent": "List cargo vessels",
+        "filters": [{"field": "ship_type", "operator": "eq", "value": "Cargo"}],
+    }}
+    monkeypatch.setattr(plan_module, "prompt_llm", lambda *_args, **_kwargs: json.dumps(reply))
+    plan, _ = generate_plan("show cargo ships")
+    plan.check()
+    assert build_sql(plan) == "SELECT * FROM vessels WHERE ship_type = 'Cargo'"
+    assert "* (static vessel records)" in plan.describe_for_jev()
+    assert "source: vessels (one row per vessel; representative static values)" in plan.describe_for_jev()
 
 
 # ---- Ordering skips NULL (#15) ----
@@ -359,11 +573,10 @@ def test_describe_for_jev():
         "order_by": {"field": "sog", "direction": "desc"},
         "limit": 5,
     })
-    assert plan.describe_for_jev("select_only") == "Select name (vessel name), length (vessel length)"
-    assert plan.describe_for_jev("full") == (
+    assert plan.describe_for_jev() == (
         "Select name (vessel name), length (vessel length); "
         "filters: [ship_type = (literal \"Cargo\"), sog > (Number parameter)]; "
-        "count: false; all: false; order: sog DESC; limit: 5"
+        "count: false; all: false; order: sog DESC; limit: 5; source: ais_all (AIS reports)"
     )
-    assert make_plan(select=[]).describe_for_jev("select_only") == "Select * (whole reports)"
-    assert "name = (VesselNameFromDb parameter)" in make_plan().describe_for_jev("full")
+    assert make_plan(select=[]).describe_for_jev().startswith("Select * (whole reports);")
+    assert "name = (VesselNameFromDb parameter)" in make_plan().describe_for_jev()
