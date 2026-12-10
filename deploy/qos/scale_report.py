@@ -273,7 +273,8 @@ def draw_lines(path: Path, means: list[dict], key: str, label: str, colors: dict
     ax.set_ylabel(label)
     ax.set_ylim(bottom=0)
     if percent:
-        ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+        # One decimal: shares of a few percent get ticks at half a percent, which 0 decimals would round.
+        ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=1))
     finish(fig, ax, path)
 
 
@@ -312,13 +313,14 @@ def draw_reuse_over_time(path: Path, runs: list[dict], manifest: dict, colors: d
         times = [r["finished_at"] / 60 for r in answered][window - 1:]
         shares = [sum(flags[i - window + 1:i + 1]) / window for i in range(window - 1, len(flags))]
         copies = run["copies"]
-        ax.plot(times, shares, color=colors[copies], linewidth=1.2,
+        ax.plot(times, shares, color=colors[copies], linewidth=1.0,
                 label=f"{copies} {'copy' if copies == 1 else 'copies'}")
     for step, users in enumerate(manifest["steps"]):
         ax.axvline(step * step_seconds / 60, color=GRIDLINE, linewidth=0.8)
-        ax.annotate(f"{users}", (step * step_seconds / 60, 1.0), xytext=(2, -8), textcoords="offset points",
-                    fontsize=6, color=INK_MUTED)
-    ax.set_xlabel("Minutes since the start (labels: users)")
+        # Under the lines, where the share never is once the cache has started to fill.
+        ax.annotate(f"{users} users" if step == 0 else f"{users}", (step * step_seconds / 60, 0.0), xytext=(2, 3),
+                    textcoords="offset points", fontsize=6, color=INK_MUTED)
+    ax.set_xlabel("Minutes since the start")
     ax.set_ylabel(f"Answers from stored templates\n(last {window})")
     ax.set_ylim(0, 1.05)
     ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
