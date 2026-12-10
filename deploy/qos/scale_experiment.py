@@ -46,6 +46,7 @@ BACKEND_URL = "http://localhost:30080"
 ABLATION = "qos"
 CONNECTIONS_PER_COPY = 10  # src/core/db.py's pool
 SAMPLE_SECONDS = 5
+PAPER_MODEL = "claude-sonnet-5-5"  # the model of the paper's evaluation
 
 
 def main() -> None:
@@ -82,9 +83,9 @@ def main() -> None:
     check_ready(settings)
     use_ablation(ABLATION)
     database = check_database(max(args.copies))
-    if not args.yes and not confirm(f"This asks about {per_run * len(runs):,.0f} questions of the real LLM "
-                                    f"({settings.get('LLM_MODEL') or settings.get('LLM_PROVIDER') or 'from .env'}) "
-                                    "and Jev, which costs money. Start?"):
+    if not args.yes and not confirm(f"This asks about {per_run * len(runs):,.0f} questions, which call {PAPER_MODEL} "
+                                    "with your Anthropic key and Jev with your TypeSafe key, and both cost money. "
+                                    "(--yes skips this question.) Start?"):
         sys.exit("Stopped; nothing was asked.")
 
     out = HERE / "results" / f"scale-{datetime.now():%Y-%m-%d_%H-%M-%S}"
@@ -94,7 +95,7 @@ def main() -> None:
         "steps": args.steps, "step_seconds": step_seconds, "copies": args.copies, "repeat": args.repeat,
         "pause": args.pause, "warm": args.warm, "seed": args.seed, "ablation": ABLATION,
         "pipeline": pipeline_settings(ABLATION), "questions": question_count(),
-        "llm": settings.get("LLM_MODEL") or settings.get("LLM_PROVIDER") or "default",
+        "llm": PAPER_MODEL,
         "jev": settings.get("JEV_MODEL") or "default", **database, "runs": [],
     }
     write_manifest(out, manifest)
@@ -123,6 +124,7 @@ def copy_word(copies: int) -> str:
 # ---- Before the runs ----
 
 def check_ready(settings: dict[str, str]) -> None:
+    check_llm(settings)
     if settings.get("QDRANT_URL") != LOCAL_QDRANT_URL:
         sys.exit("The backend uses the team's Qdrant, and every run empties the template cache: run "
                  "`uv run deploy/cluster.py up --local-cache` first.")
@@ -133,6 +135,20 @@ def check_ready(settings: dict[str, str]) -> None:
     if not has_headers:
         sys.exit("The backend image is older than this experiment: rebuild it with "
                  "`uv run deploy/cluster.py up --local-cache`.")
+
+
+def check_llm(settings: dict[str, str]) -> None:
+    """The paper's numbers are for Claude Sonnet, so the backend must call it, with the key in .env.
+    The backend's settings are .env as it was at the last `cluster.py up`."""
+    provider = (settings.get("LLM_PROVIDER") or "").lower()
+    model = settings.get("LLM_MODEL") or (PAPER_MODEL if provider == "claude" else "")
+    if provider != "claude" or model != PAPER_MODEL or not settings.get("LLM_API_KEY") or settings.get("LLM_API_URL"):
+        sys.exit(f"The backend must call {PAPER_MODEL} with your Anthropic key, but it calls "
+                 f"{model or provider or 'the default LLM'}{' at ' + settings['LLM_API_URL'] if settings.get('LLM_API_URL') else ''}"
+                 f"{'' if settings.get('LLM_API_KEY') else ', without a key'}. In .env set\n\n"
+                 f"    LLM_PROVIDER=claude\n    LLM_API_KEY=<your Anthropic API key>\n    LLM_MODEL={PAPER_MODEL}\n\n"
+                 "with the other LLM blocks commented out, then run `uv run deploy/cluster.py up --local-cache` "
+                 "(without --ollama) so the cluster gets them.")
 
 
 def use_ablation(name: str) -> None:
