@@ -38,15 +38,12 @@ cache = true
 # Validation and generation comparison: 4 configurations x 5 repeats = 20 complete replays.
 # The tuning screen and earlier ablations remain defined below but are not selected here.
 ablations = [
-    "no_validation_direct_25_candidate",
-    "no_validation_plan_25_candidate",
-    "validation_plan_25_candidate",
-    "validation_direct_25_candidate",
+    "baseline_direct"
 ]
 # Only the first N golden questions, for a quick and cheap test. Remove the line to run them all.
 limit = 110
 # The ablation the others are compared with. Optional; the first one listed when left out.
-reference = "no_validation_plan_25_candidate"
+#reference = "no_validation_plan_25_candidate"
 
 # Benchmark ablations: named variants of the pipeline that the benchmark compares.
 # Each [ablations.<name>] table is the [pipeline] above with only the listed keys changed,
@@ -65,6 +62,15 @@ sql_generation = "plan"
 repeats = 5
 cache = false
 
+[ablations.baseline_direct]
+validate = false
+similarity_threshold = 0.65
+jev_min_confidence = 0.7
+candidate_limit = 25
+sql_generation = "direct"
+repeats = 5
+cache = false
+qdrant_collection = "luke"
 
 [ablations.no_validation_plan_single_candidate]
 validate = false

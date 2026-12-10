@@ -1,6 +1,7 @@
 """The text answer is written from the rows, in a fixed format."""
 
 from src.utils.answer import format_answer
+import pytest
 
 
 def test_a_single_row_is_reported_instead_of_claiming_no_match():
@@ -22,7 +23,23 @@ def test_only_the_first_five_rows_are_shown():
 
 def test_fields_get_readable_names_and_empty_fields_are_left_out():
     row = {"sog": 12.5, "ship_type": "Cargo", "name": None, "moored": True}
-    assert format_answer([row]) == "Found 1 matching result: moored: true, ship type: Cargo, speed over ground: 12.5."
+    assert format_answer([row]) == "Found 1 matching result: moored: true, ship type: Cargo, speed over ground: 12.5 kn."
+
+
+@pytest.mark.parametrize(("field", "value", "expected"), [
+    ("length", 178, "length: 178 m"),
+    ("sog", 0, "speed over ground: 0 kn"),
+    ("latitude", 54.621458, "latitude: 54.621458 °"),
+    ("avg_sog", 12.5, "average speed over ground: 12.5 kn"),
+    ("avg_length", "178.5", "average length: 178.5 m"),
+    ("count", 178, "count: 178"),
+    ("mmsi", 205210000, "MMSI: 205210000"),
+    ("length", "Unknown", "length: Unknown"),
+])
+def test_units_follow_returned_fields_without_changing_data(field, value, expected):
+    row = {field: value}
+    assert format_answer([row]) == f"Found 1 matching result: {expected}."
+    assert row == {field: value}
 
 
 def test_a_long_value_is_cut_off():

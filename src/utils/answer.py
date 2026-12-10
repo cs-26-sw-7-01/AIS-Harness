@@ -4,6 +4,7 @@ A fixed format is free and fast, and it can never claim "no matches" when there 
 """
 
 import json
+from decimal import Decimal, InvalidOperation
 
 MAX_ROWS_IN_ANSWER = 5
 MAX_VALUE_LENGTH = 160
@@ -15,6 +16,15 @@ FIELD_NAMES = {
     "sog": "speed over ground",
     "cog": "course over ground",
     "rot": "rate of turn",
+}
+
+# Units of the stored AIS fields, not guessed from the question. Counts and
+# identifiers deliberately have no unit; an average retains its field's unit.
+FIELD_UNITS = {
+    **dict.fromkeys(("length", "width", "draught", "size_a", "size_b", "size_c", "size_d"), "m"),
+    **dict.fromkeys(("latitude", "longitude", "cog", "heading"), "°"),
+    "sog": "kn",
+    "rot": "°/min",
 }
 
 
@@ -41,12 +51,26 @@ def format_row(row: dict) -> str:
     # Sorted by column name, so the same row always reads the same.
     for name in sorted(row):
         if row[name] is not None:
-            fields.append(f"{display_field_name(name)}: {display_value(row[name])}")
+            fields.append(f"{display_field_name(name)}: {display_field_value(name, row[name])}")
     return ", ".join(fields)
 
 
 def display_field_name(name: str) -> str:
+    if name.startswith("avg_"):
+        return f"average {display_field_name(name[4:])}"
     return FIELD_NAMES.get(name, name.replace("_", " "))
+
+
+def display_field_value(name: str, value: object) -> str:
+    text = display_value(value)
+    unit = FIELD_UNITS.get(name[4:] if name.startswith("avg_") else name)
+    if unit and not isinstance(value, bool):
+        try:
+            if Decimal(str(value)).is_finite():
+                return f"{text} {unit}"
+        except InvalidOperation:
+            pass
+    return text
 
 
 def display_value(value: object) -> str:
