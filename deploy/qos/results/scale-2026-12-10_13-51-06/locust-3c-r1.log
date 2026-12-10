@@ -1,0 +1,43 @@
+[2026-12-10 14:21:27,720] Marcs-Mac-mini/INFO/locust.main: Starting Locust 2.47.0
+[2026-12-10 14:21:27,720] Marcs-Mac-mini/INFO/locust.runners: Shape test starting.
+[2026-12-10 14:21:27,721] Marcs-Mac-mini/INFO/locust.runners: Shape worker starting
+[2026-12-10 14:21:27,721] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 10 users at 20.00 spawn rate
+[2026-12-10 14:21:27,721] Marcs-Mac-mini/INFO/locust.runners: Ramping to 10 users at a rate of 20.00 per second
+[2026-12-10 14:21:27,721] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 10} (10 total users)
+[2026-12-10 14:26:28,716] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 25 users at 20.00 spawn rate
+[2026-12-10 14:26:28,718] Marcs-Mac-mini/INFO/locust.runners: Ramping to 25 users at a rate of 20.00 per second
+[2026-12-10 14:26:28,721] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 25} (25 total users)
+[2026-12-10 14:31:27,742] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 50 users at 20.00 spawn rate
+[2026-12-10 14:31:27,744] Marcs-Mac-mini/INFO/locust.runners: Ramping to 50 users at a rate of 20.00 per second
+[2026-12-10 14:31:28,748] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 50} (50 total users)
+[2026-12-10 14:36:28,755] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 100 users at 20.00 spawn rate
+[2026-12-10 14:36:28,756] Marcs-Mac-mini/INFO/locust.runners: Ramping to 100 users at a rate of 20.00 per second
+[2026-12-10 14:36:30,766] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 100} (100 total users)
+[2026-12-10 14:41:28,734] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 200 users at 20.00 spawn rate
+[2026-12-10 14:41:28,735] Marcs-Mac-mini/INFO/locust.runners: Ramping to 200 users at a rate of 20.00 per second
+[2026-12-10 14:41:32,750] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 200} (200 total users)
+[2026-12-10 14:46:28,644] Marcs-Mac-mini/INFO/locust.runners: Shape test updating to 400 users at 20.00 spawn rate
+[2026-12-10 14:46:28,647] Marcs-Mac-mini/INFO/locust.runners: Ramping to 400 users at a rate of 20.00 per second
+[2026-12-10 14:46:37,673] Marcs-Mac-mini/INFO/locust.runners: All users spawned: {"Asker": 400} (400 total users)
+[2026-12-10 14:51:28,235] Marcs-Mac-mini/INFO/locust.runners: Shape test stopping
+[2026-12-10 14:51:28,290] Marcs-Mac-mini/INFO/locust.main: Shape test completed, shutting down
+[2026-12-10 14:51:28,290] Marcs-Mac-mini/INFO/locust.main: Shutting down (exit code 1)
+Type     Name                                                                          # reqs      # fails |    Avg     Min     Max    Med |   req/s  failures/s
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+POST     /query                                                                         11188   300(2.68%) |    749     223    9314    330 |    6.21        0.17
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+         Aggregated                                                                     11188   300(2.68%) |    749     223    9314    330 |    6.21        0.17
+
+Response time percentiles (approximated)
+Type     Name                                                                                  50%    66%    75%    80%    90%    95%    98%    99%  99.9% 99.99%   100% # reqs
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+POST     /query                                                                                330    380    560   1600   2000   2400   3000   3600   6900   8000   9300  11188
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+         Aggregated                                                                            330    380    560   1600   2000   2400   3000   3600   6900   8000   9300  11188
+
+Error report
+# occurrences      Error                                                                                               
+------------------|---------------------------------------------------------------------------------------------------------------------------------------------
+300                POST /query: status 500                                                                             
+------------------|---------------------------------------------------------------------------------------------------------------------------------------------
+

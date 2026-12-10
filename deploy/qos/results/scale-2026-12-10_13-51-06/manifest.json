@@ -1,0 +1,59 @@
+{
+  "started": "2026-12-10T13:51:06",
+  "git_commit": "3506b13c0ae2725886da1a2c158fe7ae951e6f39",
+  "steps": [
+    10,
+    25,
+    50,
+    100,
+    200,
+    400
+  ],
+  "step_seconds": 300,
+  "copies": [
+    1,
+    3,
+    6
+  ],
+  "repeat": 1,
+  "pause": [
+    10,
+    30
+  ],
+  "warm": false,
+  "seed": 1,
+  "ablation": "qos",
+  "pipeline": {
+    "qdrant_collection": "sql_queries_qos",
+    "similarity_threshold": 0.65,
+    "candidate_limit": 25,
+    "jev_timeout_secs": 30,
+    "jev_min_confidence": 0.7,
+    "validate": false,
+    "sql_generation": "plan",
+    "cache": true
+  },
+  "questions": 210,
+  "llm": "claude-sonnet-5-5",
+  "jev": "jev-latest",
+  "db_round_trip_ms": 70.64,
+  "db_max_connections": 100,
+  "db_connections_in_use": 12,
+  "runs": [
+    {
+      "copies": 1,
+      "repeat": 1,
+      "templates_after": 1934
+    },
+    {
+      "copies": 3,
+      "repeat": 1,
+      "templates_after": 2230
+    },
+    {
+      "copies": 6,
+      "repeat": 1,
+      "templates_after": 1788
+    }
+  ]
+}
