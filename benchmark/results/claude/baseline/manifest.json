@@ -1,0 +1,54 @@
+{
+  "started_at": "2026-12-07T11:35:41.179932+01:00",
+  "finished_at": "2026-12-07T12:03:57.017045+01:00",
+  "complete": true,
+  "repeats": {
+    "baseline": 5
+  },
+  "reference": "baseline",
+  "questions": 110,
+  "question_limit": 110,
+  "isolation": "The Qdrant collection is deleted and recreated empty before every (ablation, run).",
+  "order": [
+    [
+      "baseline"
+    ],
+    [
+      "baseline"
+    ],
+    [
+      "baseline"
+    ],
+    [
+      "baseline"
+    ],
+    [
+      "baseline"
+    ]
+  ],
+  "git": {
+    "commit": "1cbc6d015d5c49d4455ebfa1dd64b4462d52a8a2",
+    "dirty": true
+  },
+  "golden_file": "golden_sample.json",
+  "golden_sha256": "feffe211456e5307ab9dbf69dd73a1882d8e87241b27ac82070d80edd2f16b26",
+  "llm": {
+    "provider": "claude",
+    "api_url": "https://api.anthropic.com/v1/chat/completions",
+    "model": "claude-sonnet-5-5"
+  },
+  "jev_model": "jev-latest",
+  "ablations": {
+    "baseline": {
+      "qdrant_collection": "luke",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": false,
+      "sql_generation": "plan",
+      "cache": false,
+      "origin": false
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "started_at": "2026-12-09T10:56:46.021498+01:00",
+  "finished_at": "2026-12-09T13:24:41.731986+01:00",
+  "complete": true,
+  "repeats": {
+    "baseline_direct": 5
+  },
+  "reference": "baseline_direct",
+  "questions": 110,
+  "question_limit": 110,
+  "isolation": "The Qdrant collection is deleted and recreated empty before every (ablation, run).",
+  "order": [
+    [
+      "baseline_direct"
+    ],
+    [
+      "baseline_direct"
+    ],
+    [
+      "baseline_direct"
+    ],
+    [
+      "baseline_direct"
+    ],
+    [
+      "baseline_direct"
+    ]
+  ],
+  "git": {
+    "commit": "5ff411f2131cbdf7188455c5c5481833379fd413",
+    "dirty": true
+  },
+  "golden_file": "golden_sample.json",
+  "golden_sha256": "4dc303e9ac8ba0292bdf0ce3a50aaeb0407f73a88009f63afbac270b62a5c3b1",
+  "llm": {
+    "provider": "ollama",
+    "api_url": "http://localhost:11434/v1/chat/completions",
+    "model": "gemma4:e4b"
+  },
+  "jev_model": "jev-latest",
+  "ablations": {
+    "baseline_direct": {
+      "qdrant_collection": "marc",
+      "similarity_threshold": 0.65,
+      "candidate_limit": 25,
+      "jev_timeout_secs": 30,
+      "jev_min_confidence": 0.7,
+      "validate": false,
+      "sql_generation": "direct",
+      "cache": false,
+      "origin": false
+    }
+  }
+}

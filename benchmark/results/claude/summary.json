@@ -1,0 +1,374 @@
+{
+  "generated_at": "2026-12-07T14:40:35.633197+01:00",
+  "reference": "no_validation_plan_25_candidate",
+  "bootstrap_resamples": 10000,
+  "bootstrap_seed": 1592598566,
+  "warnings": [],
+  "ablations": [
+    {
+      "name": "no_validation_plan_25_candidate",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": false,
+        "sql_generation": "plan",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.9818181818181818,
+        0.990909090909091,
+        0.9818181818181818,
+        0.990909090909091,
+        0.9818181818181818
+      ],
+      "accuracy_mean": 0.9854545454545454,
+      "accuracy_ci95": [
+        0.9792719329031067,
+        0.9916371580059841
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.0,
+      "cache_reuse_rate": 0.4490909090909091,
+      "latency_mean_ms": 1884.1145454545454,
+      "latency_median_ms": 2023.35,
+      "llm_calls_per_question": 0.5509090909090909,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": null
+    },
+    {
+      "name": "no_validation_direct_25_candidate",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": false,
+        "sql_generation": "direct",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.9636363636363636,
+        0.9727272727272728,
+        0.9272727272727272,
+        0.9636363636363636,
+        0.9363636363636364
+      ],
+      "accuracy_mean": 0.9527272727272728,
+      "accuracy_ci95": [
+        0.9282557872514736,
+        0.9771987582030719
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.0,
+      "cache_reuse_rate": 0.30727272727272725,
+      "latency_mean_ms": 2652.173818181818,
+      "latency_median_ms": 2200.0,
+      "llm_calls_per_question": 0.6927272727272727,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": -0.03272727272727273,
+        "ci95": [
+          -0.07090909090909092,
+          0.0
+        ],
+        "p_value": 0.08399160083991601
+      }
+    },
+    {
+      "name": "validation_direct_25_candidate",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": true,
+        "sql_generation": "direct",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.9727272727272728,
+        0.9727272727272728,
+        0.9727272727272728,
+        0.9181818181818182,
+        0.9636363636363636
+      ],
+      "accuracy_mean": 0.9600000000000002,
+      "accuracy_ci95": [
+        0.9305648766416601,
+        0.9894351233583403
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.0036363636363636364,
+      "cache_reuse_rate": 0.33090909090909093,
+      "latency_mean_ms": 8138.2245454545455,
+      "latency_median_ms": 7813.75,
+      "llm_calls_per_question": 2.789090909090909,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": -0.025454545454545452,
+        "ci95": [
+          -0.06,
+          0.003636363636363635
+        ],
+        "p_value": 0.11918808119188082
+      }
+    },
+    {
+      "name": "validation_plan_25_candidate",
+      "config": {
+        "qdrant_collection": "sql_queries_emil",
+        "similarity_threshold": 0.65,
+        "candidate_limit": 25,
+        "jev_timeout_secs": 30,
+        "jev_min_confidence": 0.7,
+        "validate": true,
+        "sql_generation": "plan",
+        "cache": true,
+        "origin": false
+      },
+      "runs": 5,
+      "questions": 110,
+      "accuracy_per_run": [
+        0.9727272727272728,
+        0.9727272727272728,
+        0.9727272727272728,
+        0.9636363636363636,
+        0.9636363636363636
+      ],
+      "accuracy_mean": 0.9690909090909091,
+      "accuracy_ci95": [
+        0.9629082965394704,
+        0.9752735216423478
+      ],
+      "error_rate": 0.0,
+      "unanswerable_rate": 0.0,
+      "cache_reuse_rate": 0.46545454545454545,
+      "latency_mean_ms": 5961.726727272728,
+      "latency_median_ms": 7024.0,
+      "llm_calls_per_question": 2.2018181818181817,
+      "jev_calls_per_question": 0.9545454545454546,
+      "vs_reference": {
+        "questions": 110,
+        "accuracy_difference": -0.016363636363636365,
+        "ci95": [
+          -0.03640909090909087,
+          -0.0018181818181818177
+        ],
+        "p_value": 0.08029197080291971
+      }
+    }
+  ],
+  "categories": [
+    {
+      "by": "static or time-dependent",
+      "categories": [
+        {
+          "category": "static",
+          "questions": 71,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.9633802816901409,
+            "no_validation_plan_25_candidate": 0.9971830985915493,
+            "validation_direct_25_candidate": 0.9661971830985915,
+            "validation_plan_25_candidate": 0.9859154929577465
+          }
+        },
+        {
+          "category": "time-dependent",
+          "questions": 39,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.9333333333333333,
+            "no_validation_plan_25_candidate": 0.9641025641025641,
+            "validation_direct_25_candidate": 0.9487179487179489,
+            "validation_plan_25_candidate": 0.9384615384615387
+          }
+        }
+      ]
+    },
+    {
+      "by": "lookup key",
+      "categories": [
+        {
+          "category": "call sign",
+          "questions": 6,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "imo",
+          "questions": 6,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "mmsi",
+          "questions": 19,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.9894736842105264,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 0.9578947368421052
+          }
+        },
+        {
+          "category": "name",
+          "questions": 69,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.9623188405797102,
+            "no_validation_plan_25_candidate": 0.9971014492753623,
+            "validation_direct_25_candidate": 0.9652173913043477,
+            "validation_plan_25_candidate": 0.9855072463768116
+          }
+        },
+        {
+          "category": "zone",
+          "questions": 10,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.76,
+            "no_validation_plan_25_candidate": 0.86,
+            "validation_direct_25_candidate": 0.8,
+            "validation_plan_25_candidate": 0.8400000000000001
+          }
+        }
+      ]
+    },
+    {
+      "by": "requested data",
+      "categories": [
+        {
+          "category": "classification",
+          "questions": 20,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.8699999999999999,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 0.9099999999999999,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "classification + identity",
+          "questions": 1,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "count",
+          "questions": 8,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.95,
+            "no_validation_plan_25_candidate": 0.825,
+            "validation_direct_25_candidate": 0.95,
+            "validation_plan_25_candidate": 0.8
+          }
+        },
+        {
+          "category": "dimensions",
+          "questions": 17,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 0.9882352941176471,
+            "validation_direct_25_candidate": 0.9647058823529411,
+            "validation_plan_25_candidate": 0.9411764705882353
+          }
+        },
+        {
+          "category": "identity",
+          "questions": 33,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "identity + motion",
+          "questions": 2,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 0.2,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "motion",
+          "questions": 8,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 0.975,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 0.9
+          }
+        },
+        {
+          "category": "motion + status",
+          "questions": 2,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "position",
+          "questions": 5,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "status",
+          "questions": 4,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        },
+        {
+          "category": "voyage",
+          "questions": 10,
+          "accuracy": {
+            "no_validation_direct_25_candidate": 1.0,
+            "no_validation_plan_25_candidate": 1.0,
+            "validation_direct_25_candidate": 1.0,
+            "validation_plan_25_candidate": 1.0
+          }
+        }
+      ]
+    }
+  ]
+}
