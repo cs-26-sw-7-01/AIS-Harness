@@ -46,3 +46,68 @@ body {
   outline: 2px solid #55d6be;
   outline-offset: 1px;
 }
+
+button:focus-visible, a:focus-visible {
+  outline: 2px solid #55d6be;
+  outline-offset: 3px;
+}
+
+/* History participates in layout instead of covering the question or map. */
+.history-layout {
+  --history-width: clamp(14rem, 24vw, 18rem);
+  display: grid;
+  grid-template-columns: 0px minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  transition: grid-template-columns 240ms ease-in-out;
+}
+
+.history-layout-open {
+  grid-template-columns: var(--history-width) minmax(0, 1fr);
+}
+
+.history-rail {
+  min-width: 0;
+  overflow: hidden;
+  align-self: start;
+  position: sticky;
+  top: 0;
+}
+
+.history-panel {
+  width: var(--history-width);
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+}
+
+/* On narrow screens history expands above the workspace, never over it. */
+@media (max-width: 767px) {
+  .history-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 0fr auto;
+    transition: grid-template-rows 240ms ease-in-out;
+  }
+
+  .history-layout-open {
+    grid-template-rows: 1fr auto;
+  }
+
+  .history-rail {
+    position: static;
+    align-self: stretch;
+    min-height: 0;
+  }
+
+  .history-panel {
+    width: 100%;
+    max-height: 40dvh;
+    border-right: 0;
+    border-bottom: 1px solid rgb(255 255 255 / 0.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-layout {
+    transition: none;
+  }
+}
