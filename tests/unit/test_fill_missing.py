@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 import src.caching.fill_missing as fill_missing
 from src.caching.fill_missing import Unresolved
-from src.sql_generation.plan import PlanError
+from src.sql_generation.template import TemplateError
 
 
 class SmallTemplate(BaseModel):
@@ -62,7 +62,7 @@ def test_one_call_with_the_purpose_timeout_and_compact_json(monkeypatch):
 
 
 def test_oversized_request_is_refused_before_calling_the_llm(monkeypatch):
-    with pytest.raises(PlanError, match="size limit"):
+    with pytest.raises(TemplateError, match="size limit"):
         ask("x", slot("number"), answer(1, "1"), monkeypatch, SmallTemplate(intent="x" * 16_000))
     assert ask.calls == []
 
@@ -85,7 +85,7 @@ def test_oversized_request_is_refused_before_calling_the_llm(monkeypatch):
     answer(123, "Kattegat"),             # wrong type
 ])
 def test_failed_or_ungrounded_replies_become_plan_errors(monkeypatch, reply):
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         ask("ships near Kattegat", slot("zone_name_from_db", ["Kattegat", "Aalborg"]), reply, monkeypatch)
     assert len(ask.calls) == 1
 
@@ -123,7 +123,7 @@ def test_evidence_checks(monkeypatch, extractor, question, value, evidence, oper
     template = SmallTemplate()   # every template slot here uses "eq"
     reply = answer(value, evidence, operator)
     if expected is None:
-        with pytest.raises(PlanError):
+        with pytest.raises(TemplateError):
             ask(question, slot(extractor), reply, monkeypatch, template)
     else:
         assert ask(question, slot(extractor), reply, monkeypatch, template) == {"slot": expected}

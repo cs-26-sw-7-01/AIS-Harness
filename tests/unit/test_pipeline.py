@@ -11,7 +11,7 @@ import benchmark.report as report_module
 from src.core.config import load_config
 from src.caching.parameters import ExtractionError
 from src.core.jev import JevSelection
-from src.sql_generation.plan import PlanError
+from src.sql_generation.template import TemplateError
 
 CONFIG = dataclasses.replace(load_config().pipeline, validate=True, sql_generation="plan")
 ROWS = [{"mmsi": 266331000}]
@@ -175,7 +175,7 @@ def test_jev_runs_as_a_pipeline_stage_and_gates_low_confidence_choices(fakes, mo
                                      "plan_resolve", "validation", "answer"]
 
 
-@pytest.mark.parametrize("error", [ExtractionError("no matching value was found"), PlanError("unknown parameter")])
+@pytest.mark.parametrize("error", [ExtractionError("no matching value was found"), TemplateError("unknown parameter")])
 def test_a_template_that_cannot_be_filled_in_falls_back_to_generating(fakes, monkeypatch, error):
     def resolve_parameters(question, template, cached):
         if cached:

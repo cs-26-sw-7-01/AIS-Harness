@@ -18,7 +18,8 @@ from sqlglot import exp
 
 from src.core.db import TABLE_METADATA
 from src.core.llm import prompt_llm, extract_json
-from src.sql_generation.plan import STRICT, Parameter, PlanError
+from src.sql_generation.plan import STRICT, Parameter
+from src.sql_generation.template import TemplateError
 
 import logging
 
@@ -47,16 +48,16 @@ class DirectTemplate(BaseModel):
     def check(self) -> None:
         """Rejects an inconsistent or unsafe template, before any value is extracted."""
         if not self.intent.strip():
-            raise PlanError("query template must include a non-empty intent")
+            raise TemplateError("query template must include a non-empty intent")
         names = set()
         extractors = set()
         for parameter in self.parameters:
             if parameter.extractor in ("vessel_names_from_db", "ship_types_from_db"):
-                raise PlanError("list extractors are supported only in query plans")
+                raise TemplateError("list extractors are supported only in query plans")
             if parameter.name in names:
-                raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
+                raise TemplateError(f"query template defines parameter '{parameter.name}' more than once")
             if parameter.extractor in extractors:
-                raise PlanError(f"query template can define at most one '{parameter.extractor}' parameter")
+                raise TemplateError(f"query template can define at most one '{parameter.extractor}' parameter")
             names.add(parameter.name)
             extractors.add(parameter.extractor)
 
@@ -64,16 +65,16 @@ class DirectTemplate(BaseModel):
         for name, start, end in used:
             parameter = self.parameter(name)
             if parameter.extractor == "number" and comparison_at(self.sql, start, end) is None:
-                raise PlanError(f"number parameter '{name}' must be used directly in a comparison")
+                raise TemplateError(f"number parameter '{name}' must be used directly in a comparison")
         used_names = {name for name, _, _ in used}
         for parameter in self.parameters:
             if parameter.name not in used_names:
-                raise PlanError(f"query parameter '{parameter.name}' is not used in the SQL")
+                raise TemplateError(f"query parameter '{parameter.name}' is not used in the SQL")
 
         relations = check_read_only_select(self.substitute(self.sample_values()))
         # A fixed zone name could not be checked against the question when the template is reused.
         if "zone" in relations and "zone_name_from_db" not in extractors:
-            raise PlanError("zone conditions must use a zone_name_from_db parameter")
+            raise TemplateError("zone conditions must use a zone_name_from_db parameter")
 
     def operators_for(self, name: str) -> list[str]:
         """The operator beside each use of the placeholder, or "eq" where there is none."""
@@ -109,7 +110,7 @@ class DirectTemplate(BaseModel):
         for parameter in self.parameters:
             if parameter.name == name:
                 return parameter
-        raise PlanError(f"SQL uses undeclared parameter '{name}'")
+        raise TemplateError(f"SQL uses undeclared parameter '{name}'")
 
     def substitute(self, values: dict[str, Any]) -> str:
         """Replaces every placeholder with its value as a SQL literal."""
@@ -118,7 +119,7 @@ class DirectTemplate(BaseModel):
         for name, start, end in placeholders(self.sql):
             parameter = self.parameter(name)
             if name not in values:
-                raise PlanError(f"unresolved parameter '{name}'")
+                raise TemplateError(f"unresolved parameter '{name}'")
             sql += self.sql[last:start] + sql_literal(parameter.extractor, values[name])
             last = end
         return sql + self.sql[last:]
@@ -134,18 +135,18 @@ def placeholders(sql: str) -> list[tuple[str, int, int]]:
     while "{{" in sql[rest:]:
         start = sql.index("{{", rest)
         if "}}" not in sql[start:]:
-            raise PlanError("SQL contains an unclosed {{ placeholder")
+            raise TemplateError("SQL contains an unclosed {{ placeholder")
         end = sql.index("}}", start) + 2
         name = sql[start + 2:end - 2].strip()
         if not name or not all(char.isascii() and (char.isalnum() or char == "_") for char in name):
-            raise PlanError(f"invalid placeholder '{sql[start:end]}'")
+            raise TemplateError(f"invalid placeholder '{sql[start:end]}'")
         # The value is quoted when it is inserted, so quotes around it would end the literal.
         if sql[:start].endswith("'") or sql[end:].startswith("'"):
-            raise PlanError(f"placeholder {{{{{name}}}}} must not be quoted")
+            raise TemplateError(f"placeholder {{{{{name}}}}} must not be quoted")
         found.append((name, start, end))
         rest = end
     if "}}" in sql[rest:]:
-        raise PlanError("SQL contains an unmatched }} placeholder end")
+        raise TemplateError("SQL contains an unmatched }} placeholder end")
     return found
 
 
@@ -154,10 +155,10 @@ def sql_literal(extractor: str, value: Any) -> str:
     is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
     if extractor in ("mmsi", "number"):
         if not is_number:
-            raise PlanError(f"parameter from '{extractor}' must be a number")
+            raise TemplateError(f"parameter from '{extractor}' must be a number")
         return str(value)
     if not isinstance(value, str):
-        raise PlanError(f"parameter from '{extractor}' has an invalid value")
+        raise TemplateError(f"parameter from '{extractor}' has an invalid value")
     return "'" + value.replace("'", "''") + "'"
 
 
@@ -187,23 +188,23 @@ def comparison_at(sql: str, start: int, end: int) -> str | None:
 def check_read_only_select(sql: str) -> set[str]:
     """Checks that the SQL is one read-only SELECT over the AIS relations.
 
-    Returns the relations it reads. Raises PlanError otherwise.
+    Returns the relations it reads. Raises TemplateError otherwise.
     """
     try:
         statements = sqlglot.parse(sql, read="postgres")
     except sqlglot.errors.SqlglotError as error:
-        raise PlanError(f"SQL does not parse: {error}")
+        raise TemplateError(f"SQL does not parse: {error}")
     if len(statements) != 1:
-        raise PlanError("SQL must be exactly one statement")
+        raise TemplateError("SQL must be exactly one statement")
     statement = statements[0]
     if not isinstance(statement, exp.Query):
-        raise PlanError("only a single SELECT query is allowed")
+        raise TemplateError("only a single SELECT query is allowed")
     if statement.find(exp.Insert, exp.Update, exp.Delete, exp.Merge):
-        raise PlanError("data-modifying queries are not allowed")
+        raise TemplateError("data-modifying queries are not allowed")
     if statement.find(exp.Lock):
-        raise PlanError("locking clauses are not allowed")
+        raise TemplateError("locking clauses are not allowed")
     if statement.find(exp.Into):
-        raise PlanError("SELECT INTO is not allowed")
+        raise TemplateError("SELECT INTO is not allowed")
 
     ctes = {cte.alias.lower() for cte in statement.find_all(exp.CTE)}
     relations = set()
@@ -215,7 +216,7 @@ def check_read_only_select(sql: str) -> set[str]:
         # A table function such as generate_series(...) has no plain name, so it is refused too.
         plain_name = isinstance(table.this, exp.Identifier) and not table.catalog
         if not plain_name or schema not in ("", "public") or name not in ALLOWED_RELATIONS:
-            raise PlanError(f"relation '{table.sql(dialect='postgres')}' is not allowed")
+            raise TemplateError(f"relation '{table.sql(dialect='postgres')}' is not allowed")
         relations.add(name)
 
     for function in statement.find_all(exp.Func):
@@ -223,10 +224,10 @@ def check_read_only_select(sql: str) -> set[str]:
         name = function.name if isinstance(function, exp.Anonymous) else function.sql_name()
         name = name.lower()
         if name in FORBIDDEN_FUNCTIONS or name.startswith(FORBIDDEN_FUNCTION_PREFIXES):
-            raise PlanError(f"function '{name}' is not allowed")
+            raise TemplateError(f"function '{name}' is not allowed")
 
     if "ais_all" not in relations and "vessels" not in relations:
-        raise PlanError("SQL must read from ais_all or vessels")
+        raise TemplateError("SQL must read from ais_all or vessels")
     return relations
 
 

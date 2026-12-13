@@ -3,7 +3,7 @@
 Deterministic extraction (parameters.py) can miss a value ("SOG 12,5" has no comparison
 phrase) or find two (a vessel and a zone both called Aalborg). Then this module asks the
 LLM once, for all such slots together, and checks every answer against the question: the
-LLM may pick values, but never change the template. Any failure raises PlanError, which
+LLM may pick values, but never change the template. Any failure raises TemplateError, which
 makes the pipeline generate a fresh plan instead.
 """
 
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 import src.caching.parameters as parameters
 from src.core.llm import prompt_llm, extract_json
 from src.caching.parameters import Ambiguous, ExtractionError, NotFound
-from src.sql_generation.plan import PlanError
+from src.sql_generation.template import TemplateError
 
 TIMEOUT_SECONDS = 20
 MAX_INPUT_BYTES = 16_000
@@ -35,7 +35,7 @@ class Unresolved:
 
 
 # The LLM's answer must have exactly this shape; strict mode rejects "true" for true.
-class Selection(BaseModel):
+class ExtractedValue(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     value: Any
     evidence: str
@@ -45,7 +45,7 @@ class Selection(BaseModel):
 class Response(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     compatible: bool
-    parameters: dict[str, Selection]
+    parameters: dict[str, ExtractedValue]
 
 
 def fill_missing(question: str, template, resolved: dict[str, Any], unresolved: list[Unresolved]) -> dict[str, Any]:
@@ -66,28 +66,28 @@ def fill_missing(question: str, template, resolved: dict[str, Any], unresolved: 
         ensure_ascii=False,
     )
     if len(request.encode()) > MAX_INPUT_BYTES:
-        raise PlanError("parameter extraction prompt exceeds the size limit")
+        raise TemplateError("parameter extraction prompt exceeds the size limit")
 
     try:
         reply = prompt_llm(request, INSTRUCTION, purpose="extract_parameters", timeout=TIMEOUT_SECONDS)
     except httpx.TimeoutException:
-        raise PlanError("parameter extraction timed out")
+        raise TemplateError("parameter extraction timed out")
     except Exception as error:
-        raise PlanError(f"parameter extraction failed: {error}")
+        raise TemplateError(f"parameter extraction failed: {error}")
 
     try:
         response = Response.model_validate_json(extract_json(reply))
     except ValidationError as error:
-        raise PlanError(f"invalid parameter extraction response: {error}")
+        raise TemplateError(f"invalid parameter extraction response: {error}")
     names = {slot.name for slot in unresolved}
     if not response.compatible or set(response.parameters) != names:
-        raise PlanError("parameter extraction could not resolve this template")
+        raise TemplateError("parameter extraction could not resolve this template")
 
-    return {slot.name: check_selection(question, template, slot, response.parameters[slot.name])
+    return {slot.name: check_extracted_value(question, template, slot, response.parameters[slot.name])
             for slot in unresolved}
 
 
-def check_selection(question: str, template, slot: Unresolved, selection: Selection) -> Any:
+def check_extracted_value(question: str, template, slot: Unresolved, extracted: ExtractedValue) -> Any:
     """The LLM's value must be grounded in the question: its evidence is a quote from it.
 
     Being one of the candidates checks the value; the evidence ties it to this question.
@@ -95,35 +95,35 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
     # Imported here because resolve.py imports this module.
     from src.caching.resolve import check_value
 
-    evidence = selection.evidence
+    evidence = extracted.evidence
     if not evidence.strip() or evidence not in question:
-        raise PlanError(f"parameter '{slot.name}' lacks evidence in the question")
-    value = check_value(slot.extractor, selection.value)
+        raise TemplateError(f"parameter '{slot.name}' lacks evidence in the question")
+    value = check_value(slot.extractor, extracted.value)
 
     if slot.extractor == "name_fragment" and evidence.casefold().strip() != value.casefold():
-        raise PlanError("name fragment does not match its evidence")
+        raise TemplateError("name fragment does not match its evidence")
 
     if slot.extractor in parameters.DATABASE_EXTRACTORS and value not in slot.candidates:
-        raise PlanError(f"parameter '{slot.name}' is not a database candidate")
+        raise TemplateError(f"parameter '{slot.name}' is not a database candidate")
     if slot.extractor == "number":
         try:
             quoted_number = float(evidence.replace(",", "."))
         except ValueError:
             quoted_number = None
         if quoted_number != value:
-            raise PlanError("numeric parameter does not match its evidence")
-        if any(operator != selection.operator for operator in template.operators_for(slot.name)):
-            raise PlanError("numeric extraction would change the template operator")
+            raise TemplateError("numeric parameter does not match its evidence")
+        if any(operator != extracted.operator for operator in template.operators_for(slot.name)):
+            raise TemplateError("numeric extraction would change the template operator")
     if slot.extractor == "mmsi" and not (re.fullmatch(r"\d+", evidence) and int(evidence) == value):
-        raise PlanError("MMSI does not match its evidence")
+        raise TemplateError("MMSI does not match its evidence")
     if slot.extractor in ("callsign", "imo"):
         # The evidence must be the identifier itself, compared after the same normalising.
         try:
             same = check_value(slot.extractor, evidence) == value
-        except PlanError:
+        except TemplateError:
             same = False
         if not same:
-            raise PlanError(f"parameter '{slot.name}' does not match its evidence")
+            raise TemplateError(f"parameter '{slot.name}' does not match its evidence")
     if slot.extractor in ("explicit_date", "date_range_start", "date_range_end"):
         check_date_evidence(evidence, value)
     return value
@@ -133,15 +133,15 @@ def check_date_evidence(evidence: str, value: str) -> None:
     """A date written in the evidence must be kept exactly; a spelled-out one needs its year."""
     try:
         if parameters.extract_single_date(evidence) != value:
-            raise PlanError("date does not match its evidence")
+            raise TemplateError("date does not match its evidence")
     except NotFound:
         # "September 8, 2026" is fine; "yesterday" or a broken "2026-02-30" is not.
         if "/" in evidence or "-" in evidence or value[:4] not in evidence:
-            raise PlanError("date evidence must identify a valid absolute date and year")
+            raise TemplateError("date evidence must identify a valid absolute date and year")
     except Ambiguous:
-        raise PlanError("date evidence contains multiple dates")
+        raise TemplateError("date evidence contains multiple dates")
     except ExtractionError:
-        raise PlanError("invalid timestamp evidence")
+        raise TemplateError("invalid timestamp evidence")
 
 
 INSTRUCTION = """

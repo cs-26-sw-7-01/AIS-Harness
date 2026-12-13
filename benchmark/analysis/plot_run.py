@@ -37,7 +37,7 @@ RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 
 # Free scatter plot. Any per-question number works, as a dotted path into the record:
 #   "index", "time.total_ms", "time.stages.jev", "llm.calls", "llm.total_ms",
-#   "db.total_ms", "cache.qdrant_candidates", "cache.top_similarity", "validation.retries" ...
+#   "db.total_ms", "cache.qdrant_candidates", "cache.qdrant_top_similarity", "validation.retries" ...
 # Booleans become 0/1. "cache_hits" is derived: qdrant_hit + jev_hit (0, 1 or 2).
 X_FIELD = "index"
 Y_FIELD = "time.total_ms"
@@ -333,7 +333,7 @@ def seconds_axis(ax, axis="y"):
 
 
 def caption(config):
-    return (f"candidates {config['candidate_limit']} · threshold {config['similarity_threshold']:.2f} · "
+    return (f"candidates {config['qdrant_candidate_limit']} · threshold {config['qdrant_threshold']:.2f} · "
             f"validate {config['validate']}")
 
 

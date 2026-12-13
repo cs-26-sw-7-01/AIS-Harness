@@ -22,7 +22,8 @@ from src.core.db import query_db
 import src.core.jev as jev
 from src.sql_generation.direct import generate_sql
 from src.caching.parameters import ExtractionError
-from src.sql_generation.plan import PlanError, generate_plan
+from src.sql_generation.plan import generate_plan
+from src.sql_generation.template import TemplateError
 from benchmark.report import QueryReport, current_report
 from src.caching.resolve import resolve_parameters
 from src.validation.validation import ValidationError, validate
@@ -45,7 +46,7 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
     started = time.perf_counter()
     try:
         run_pipeline(question, config, report)
-    except (PlanError, ExtractionError):
+    except (TemplateError, ExtractionError):
         # The question mentions something that is not in the data. That is not a server failure.
         report.path = "unanswerable"
         report.answer = "I couldn't answer that: the question mentions something that isn't in the data."
@@ -79,14 +80,14 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
         if templates:
             # 3. Let Jev choose among the usable templates.
             descriptions = {
-                candidate_id: f"Intent: {candidate.intent}. Template: {candidate.describe_for_jev()}."
-                for candidate_id, candidate in templates.items()
+                template_id: f"Intent: {template.intent}. Template: {template.describe_for_jev()}."
+                for template_id, template in templates.items()
             }
             report.jev_candidates = len(descriptions)
             with report.stage("jev"):
                 selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
                 log.info("JEV selected: %s", selection)
-            below_min_confidence = selection.confidence < config.jev_min_confidence
+            below_min_confidence = selection.confidence < config.jev_confidence_requirement
             report.jev = {
                 "selected": selection.choice is not None,
                 "confidence": selection.confidence,
@@ -104,7 +105,7 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
                 reason = "no template selected" if selection.choice is None else "confidence below threshold"
                 log.info(
                     "Not reusing cached template: reason=%s choice=%s confidence=%.2f threshold=%.2f",
-                    reason, selection.choice, selection.confidence, config.jev_min_confidence,
+                    reason, selection.choice, selection.confidence, config.jev_confidence_requirement,
                 )
 
         # 4. Reuse the selected template, or generate new SQL if there is none or it cannot be filled in.
@@ -113,7 +114,7 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
             try:
                 with report.stage("template_resolve"):
                     reused_sql = resolve_parameters(question, template, cached=True)
-            except (PlanError, ExtractionError) as error:
+            except (TemplateError, ExtractionError) as error:
                 # A database error is not caught here: it would fail for a new template too.
                 log.warning("cached parameter resolution failed; generating a new template: %s", error)
 

@@ -279,7 +279,7 @@ def question_record(
         # What happened in the query cache (Qdrant + Jev).
         "cache": {
             "qdrant_candidates": report.qdrant_candidates,
-            "top_similarity": report.top_similarity,
+            "qdrant_top_similarity": report.qdrant_top_similarity,
             "jev_candidates": report.jev_candidates,
             "qdrant_hit": report.qdrant_hit,
             "jev": report.jev,

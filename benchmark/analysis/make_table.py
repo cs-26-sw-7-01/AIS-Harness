@@ -32,9 +32,9 @@ def metrics(path):
               f"but summary all_tokens={s['all_tokens']}", file=sys.stderr)
 
     return {
-        "s": r["config"]["similarity_threshold"],
-        "c": r["config"]["jev_min_confidence"],
-        "k": r["config"]["candidate_limit"],
+        "s": r["config"]["qdrant_threshold"],
+        "c": r["config"]["jev_confidence_requirement"],
+        "k": r["config"]["qdrant_candidate_limit"],
         "cached_pct": 100 * len(reuse) / n,
         "incorrect": n - s["correct"],
         # None when nothing was reused, so it is skipped when averaging

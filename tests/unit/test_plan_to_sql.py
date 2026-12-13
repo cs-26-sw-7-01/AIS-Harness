@@ -11,7 +11,8 @@ from pydantic import ValidationError
 
 import src.sql_generation.plan as plan_module
 from src.sql_generation.build_sql import build_sql
-from src.sql_generation.plan import PlanError, QueryPlan, generate_plan
+from src.sql_generation.plan import QueryPlan, generate_plan
+from src.sql_generation.template import TemplateError
 
 ZONE_SQL = (
     "ST_DWithin((CASE WHEN ais_all.latitude BETWEEN -90 AND 90 AND ais_all.longitude BETWEEN -180 AND 180 "
@@ -89,7 +90,7 @@ def test_null_predicates_round_trip_as_templates(operator, sql_operator):
 ])
 def test_invalid_null_predicates_are_rejected(condition):
     plan = make_plan(parameters=[], filters=[condition])
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         plan.check()
 
 
@@ -113,7 +114,7 @@ def test_history_preserves_minute_reports_without_changing_scalar_lookup():
 @pytest.mark.parametrize("changes", [{"source": "vessels"}, {"count": True, "select": []}])
 def test_history_rejects_non_report_queries(changes):
     plan = make_plan(report_history=True, **changes)
-    with pytest.raises(PlanError, match="report_history"):
+    with pytest.raises(TemplateError, match="report_history"):
         plan.check()
 
 def test_generate_plan_parses_the_reply_even_inside_code_fences(monkeypatch):
@@ -190,7 +191,7 @@ def test_the_old_name_numeric_comparison_still_reads_as_number():
     ({"select": ["zone"]}, "zone is a spatial filter"),
 ])
 def test_an_inconsistent_template_is_rejected(changes, message):
-    with pytest.raises(PlanError, match=message):
+    with pytest.raises(TemplateError, match=message):
         make_plan(**changes).check()
 
 
@@ -229,7 +230,7 @@ def test_to_sql_fills_in_values_and_leaves_the_template_reusable():
 
     assert sql.startswith("SELECT mmsi FROM ais_all WHERE name = 'STENA GERMANICA' GROUP BY mmsi")
     assert template.filters[0].parameter == "vessel_name", "the template itself must stay reusable"
-    with pytest.raises(PlanError, match="unresolved parameter"):
+    with pytest.raises(TemplateError, match="unresolved parameter"):
         template.to_sql({})
 
 
@@ -369,7 +370,7 @@ def test_the_view_rejects_report_fields_everywhere_before_sql_execution(field, u
         plan.filters[0].field = field
     else:
         plan = plan.model_copy(update={"order_by": plan_module.OrderBy(field=field, direction="desc")})
-    with pytest.raises(PlanError, match="vessels only supports static fields"):
+    with pytest.raises(TemplateError, match="vessels only supports static fields"):
         build_sql(plan)
 
 
@@ -378,7 +379,7 @@ def test_a_parameterized_time_filter_cannot_be_used_with_the_view():
         source="vessels", parameters=[{"name": "date", "extractor": "explicit_date"}],
         filters=[{"field": "ts_raw", "operator": "eq", "parameter": "date"}],
     )
-    with pytest.raises(PlanError, match="use ais_all for: ts_raw"):
+    with pytest.raises(TemplateError, match="use ais_all for: ts_raw"):
         plan.check()
 
 
@@ -557,7 +558,7 @@ def test_an_explicit_ordering_wins_over_the_newest_report():
     ({"filters": [{"field": "name", "operator": "eq", "parameter": "unresolved"}]}, "unresolved query parameter"),
 ])
 def test_a_plan_that_makes_no_sense_as_a_query_is_rejected(bad_plan, message):
-    with pytest.raises(PlanError, match=message):
+    with pytest.raises(TemplateError, match=message):
         build_sql(QueryPlan.model_validate(bad_plan))
 
 

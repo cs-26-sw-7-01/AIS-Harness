@@ -17,7 +17,8 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from src.core.config import PipelineConfig
 from src.sql_generation.direct import DirectTemplate
-from src.sql_generation.plan import PlanError, QueryPlan
+from src.sql_generation.plan import QueryPlan
+from src.sql_generation.template import TemplateError
 from benchmark.report import QueryReport
 
 # The embedding service returns vectors of this length.
@@ -58,12 +59,12 @@ def find_cached_templates(
         points = qdrant().query_points(
             config.qdrant_collection,
             query=embedding,
-            score_threshold=config.similarity_threshold,
-            limit=config.candidate_limit,
+            score_threshold=config.qdrant_threshold,
+            limit=config.qdrant_candidate_limit,
             with_payload=True,
         ).points
     report.qdrant_candidates = len(points)
-    report.top_similarity = max((point.score for point in points), default=None)
+    report.qdrant_top_similarity = max((point.score for point in points), default=None)
     report.qdrant_hit = len(points) > 0
 
     # Similar questions often share one template, so only show each template once.
@@ -97,7 +98,7 @@ def parse_template(stored: object, sql_generation: str) -> QueryPlan | DirectTem
     template_class = DirectTemplate if sql_generation == "direct" else QueryPlan
     try:
         template = template_class.model_validate(stored)
-    except (ValidationError, PlanError):
+    except (ValidationError, TemplateError):
         return None
     if not template.intent.strip():
         return None

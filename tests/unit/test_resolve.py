@@ -15,7 +15,7 @@ import src.core.db as db
 import src.caching.fill_missing as fill_missing
 import src.caching.parameters as parameters
 from src.caching.parameters import ExtractionError
-from src.sql_generation.plan import PlanError
+from src.sql_generation.template import TemplateError
 from src.caching.resolve import check_value, resolve_parameters
 
 
@@ -36,7 +36,7 @@ class FakeTemplate(BaseModel):
 
     def check(self) -> None:
         if self.broken:
-            raise PlanError("broken template")
+            raise TemplateError("broken template")
 
     def operators_for(self, name: str) -> list[str]:
         return self.operators.get(name, ["eq"])
@@ -173,13 +173,13 @@ def test_unknown_database_names_do_not_offer_the_whole_catalog_to_the_llm(monkey
 
 def test_a_broken_template_is_rejected_before_any_database_or_llm_call(ambiguous):
     ambiguous.database_error = True
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters(QUESTION, template(broken=True), cached=True)
     assert ambiguous.requests == []
 
 
 def test_oversized_prompts_and_too_many_candidates_skip_the_llm(monkeypatch, ambiguous):
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters(QUESTION, template(intent="x" * 16_000), cached=True)
     assert ambiguous.requests == []
 
@@ -192,7 +192,7 @@ def test_oversized_prompts_and_too_many_candidates_skip_the_llm(monkeypatch, amb
 
 def test_llm_failure_becomes_a_plan_error(ambiguous):
     ambiguous.response = RuntimeError("provider unavailable")
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters(QUESTION, template(), cached=True)
     assert len(ambiguous.requests) == 1
 
@@ -232,7 +232,7 @@ def test_check_value_normalises_to_database_spelling(extractor, supplied, expect
     ("ship_type_from_db", ""),
 ])
 def test_check_value_rejects_values_of_the_wrong_shape(extractor, supplied):
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         check_value(extractor, supplied)
 
 
@@ -243,13 +243,13 @@ def test_generated_values_skip_extraction(unique):
         cached=False,
     )
     assert sql == "slot = 219012345"
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters("find this vessel", one_slot("mmsi", "not an integer"), cached=False)
     assert unique.requests == []
 
 
 def test_generated_identifier_must_match_question_and_database(unique):
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters(
             "find the vessel with MMSI 219012345",
             one_slot("mmsi", 219012346),
@@ -274,7 +274,7 @@ def test_generated_database_values_must_be_named_in_the_question(unique):
     )
     assert sql == "slot = 'Category Y'"
 
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters(
             "show cargo vessels",
             one_slot("cargo_type_from_db", "Category Y"),
@@ -301,7 +301,7 @@ def test_supplied_dates_must_not_form_a_reversed_range(unique):
         FakeParameter(name="start", extractor="date_range_start", value="2026-09-10"),
         FakeParameter(name="end", extractor="date_range_end", value="2026-09-08"),
     ])
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters("reports between these dates", reversed_range, cached=False)
     assert unique.requests == []
 
@@ -354,7 +354,7 @@ def test_literal_zone_must_be_the_zone_in_the_question(monkeypatch):
     fixed = FakeTemplate(parameters=[], zones=["the Kattegat"])
     # The fixed zone is handed to to_sql in its database spelling.
     assert resolve_parameters("ships in Kattegat", fixed, cached=True) == "zone the Kattegat = 'Kattegat'"
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters("ships in Aalborg", fixed, cached=True)
 
 
@@ -364,5 +364,5 @@ def test_generated_zone_value_becomes_the_database_spelling(monkeypatch):
     })
     sql = resolve_parameters("ships near Aalborg", one_slot("zone_name_from_db", "Aalborg"), cached=False)
     assert sql == "slot = 'AALBORG'"
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         resolve_parameters("ships near Skagen", one_slot("zone_name_from_db", "Aalborg"), cached=False)

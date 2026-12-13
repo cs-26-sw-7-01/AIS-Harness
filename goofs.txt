@@ -1,9 +1,12 @@
-SIMPLIFY
+General renames (CTRL + SHIFT + F)
+similarity_threshold -> qdrant_threshold
+candidate_limit -> qdrant_candidate_limit
+top_similarity -> qdrant_top_similarity
+jev_min_confidence -> jev_confidence_requirement
 
-
-
-
-
-5. Variable navne skal være consistent - description, plan, parameter osv. Tjek desuden om de giver mening
-6. resolve.py - clear comments on each function / blocks responsibility. Simplification if possible
-7.
+Specific renames
+pipeline.py Jev loop: candidate_id, candidate -> template_id, template
+jev.py: candidates -> descriptions, check_candidates -> check_descriptions
+build_sql.py + QueryPlan.to_sql: plan -> template
+PlanError -> TemplateError, moved to src/sql_generation/template.py
+fill_missing.py: Selection -> ExtractedValue, check_selection -> check_extracted_value

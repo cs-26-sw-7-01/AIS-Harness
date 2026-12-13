@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 import src.sql_generation.direct as direct
 from src.sql_generation.direct import DirectTemplate, check_read_only_select
-from src.sql_generation.plan import PlanError
+from src.sql_generation.template import TemplateError
 
 
 def template(sql: str, parameters: list | None = None) -> DirectTemplate:
@@ -54,9 +54,9 @@ def test_substitutes_typed_and_escaped_literals():
     assert sql_template.to_sql({"vessel": "O'BRIEN", "speed": 12.5, "id": 219012345}) == \
         "SELECT * FROM ais_all WHERE name = 'O''BRIEN' AND sog > 12.5 AND mmsi = 219012345"
     # A number slot never accepts text, so a value can not inject SQL.
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         sql_template.to_sql({"vessel": "x", "speed": "1; DROP TABLE ais_all", "id": 1})
-    with pytest.raises(PlanError, match="unresolved parameter"):
+    with pytest.raises(TemplateError, match="unresolved parameter"):
         sql_template.to_sql({"vessel": "x"})
 
 
@@ -88,7 +88,7 @@ def test_read_only_check_accepts_selects_over_known_tables(sql):
     "not sql",
 ])
 def test_read_only_check_rejects_writes_and_unsafe_sql(sql):
-    with pytest.raises(PlanError):
+    with pytest.raises(TemplateError):
         check_read_only_select(sql)
 
 
@@ -105,7 +105,7 @@ def test_read_only_check_rejects_writes_and_unsafe_sql(sql):
     ("DELETE FROM ais_all WHERE name = {{vessel}}", [{"name": "vessel", "extractor": "vessel_name_from_db"}], "only a single SELECT"),
 ])
 def test_check_rejects_inconsistent_templates(sql, parameters, message):
-    with pytest.raises(PlanError, match=message):
+    with pytest.raises(TemplateError, match=message):
         template(sql, parameters).check()
 
 
