@@ -79,14 +79,14 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
         if templates:
             # 3. Let Jev choose among the usable templates.
             descriptions = {
-                candidate_id: f"Intent: {candidate.intent}. Template: {candidate.describe_for_jev()}."
-                for candidate_id, candidate in templates.items()
+                template_id: f"Intent: {template.intent}. Template: {template.describe_for_jev()}."
+                for template_id, template in templates.items()
             }
             report.jev_candidates = len(descriptions)
             with report.stage("jev"):
                 selection = jev.select_candidate(question, descriptions, config.jev_timeout_secs)
                 log.info("JEV selected: %s", selection)
-            below_min_confidence = selection.confidence < config.jev_min_confidence
+            below_min_confidence = selection.confidence < config.jev_confidence_requirement
             report.jev = {
                 "selected": selection.choice is not None,
                 "confidence": selection.confidence,
@@ -104,7 +104,7 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
                 reason = "no template selected" if selection.choice is None else "confidence below threshold"
                 log.info(
                     "Not reusing cached template: reason=%s choice=%s confidence=%.2f threshold=%.2f",
-                    reason, selection.choice, selection.confidence, config.jev_min_confidence,
+                    reason, selection.choice, selection.confidence, config.jev_confidence_requirement,
                 )
 
         # 4. Reuse the selected template, or generate new SQL if there is none or it cannot be filled in.

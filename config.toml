@@ -11,15 +11,15 @@ address = "0.0.0.0:8080"
 qdrant_collection = "sql_queries"
 # Minimum Qdrant cosine similarity for a stored question to become a Jev candidate (0-1).
 # This is a coarse first filter; Jev makes the actual reuse decision.
-similarity_threshold = 0.65
+qdrant_threshold = 0.65
 # Maximum number of stored templates sent to Jev (1-254).
-candidate_limit = 10
+qdrant_candidate_limit = 10
 jev_timeout_secs = 30
 # Jev selections below this confidence (0-1) are not reused; new SQL is generated instead.
 # 0 reuses every selection.
 # Full template details expose fixed filters; confidence gating rejects uncertain matches.
 # The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
-jev_min_confidence = 0.85
+jev_confidence_requirement = 0.85
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.
 validate = true
 # How new SQL is written. Everything else (parameter resolution, validation, caching) is shared.
@@ -55,18 +55,18 @@ limit = 110
 
 [ablations.baseline]
 validate = true
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 repeats = 5
 cache = false
 
 [ablations.baseline_direct]
 validate = false
-similarity_threshold = 0.65
-jev_min_confidence = 0.7
-candidate_limit = 25
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.7
+qdrant_candidate_limit = 25
 sql_generation = "direct"
 repeats = 5
 cache = false
@@ -74,33 +74,33 @@ qdrant_collection = "luke"
 
 [ablations.no_validation_plan_single_candidate]
 validate = false
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 1
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 1
 sql_generation = "plan"
 repeats = 5
 
 [ablations.validation_plan_single_candidate]
 validate = true
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 1
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 1
 sql_generation = "plan"
 repeats = 5
 
 [ablations.no_validation_direct_single_candidate]
 validate = false
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 1
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 1
 sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_single_candidate]
 validate = true
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 1
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 1
 sql_generation = "direct"
 repeats = 5
 
@@ -108,33 +108,33 @@ repeats = 5
 
 [ablations.no_validation_plan_default_cache]
 validate = false
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 repeats = 5
 
 [ablations.validation_plan_default_cache]
 validate = true
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 repeats = 5
 
 [ablations.no_validation_direct_default_cache]
 validate = false
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_default_cache]
 validate = true
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "direct"
 repeats = 5
 
@@ -142,33 +142,33 @@ repeats = 5
 
 [ablations.no_validation_plan_strict_cache]
 validate = false
-similarity_threshold = 0.80
-jev_min_confidence = 0.95
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.95
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 repeats = 5
 
 [ablations.validation_plan_strict_cache]
 validate = true
-similarity_threshold = 0.80
-jev_min_confidence = 0.95
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.95
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 repeats = 5
 
 [ablations.no_validation_direct_strict_cache]
 validate = false
-similarity_threshold = 0.80
-jev_min_confidence = 0.95
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.95
+qdrant_candidate_limit = 25
 sql_generation = "direct"
 repeats = 5
 
 [ablations.validation_direct_strict_cache]
 validate = true
-similarity_threshold = 0.80
-jev_min_confidence = 0.95
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.95
+qdrant_candidate_limit = 25
 sql_generation = "direct"
 repeats = 5
 
@@ -180,9 +180,9 @@ repeats = 5
 
 [ablations.tune_s050_c000_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 10
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -191,9 +191,9 @@ repeats = 2
 
 [ablations.tune_s050_c000_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 25
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -202,9 +202,9 @@ repeats = 2
 
 [ablations.tune_s050_c000_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.00
-candidate_limit = 254
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -213,9 +213,9 @@ repeats = 2
 
 [ablations.tune_s050_c050_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.50
-candidate_limit = 10
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -224,9 +224,9 @@ repeats = 2
 
 [ablations.tune_s050_c050_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.50
-candidate_limit = 25
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -235,9 +235,9 @@ repeats = 2
 
 [ablations.tune_s050_c050_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.50
-candidate_limit = 254
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -246,9 +246,9 @@ repeats = 2
 
 [ablations.tune_s050_c070_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.70
-candidate_limit = 10
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -257,9 +257,9 @@ repeats = 2
 
 [ablations.tune_s050_c070_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.70
-candidate_limit = 25
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -268,9 +268,9 @@ repeats = 2
 
 [ablations.tune_s050_c070_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.70
-candidate_limit = 254
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -279,9 +279,9 @@ repeats = 2
 
 [ablations.tune_s050_c085_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -290,9 +290,9 @@ repeats = 2
 
 [ablations.tune_s050_c085_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.85
-candidate_limit = 25
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -301,9 +301,9 @@ repeats = 2
 
 [ablations.tune_s050_c085_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.50
-jev_min_confidence = 0.85
-candidate_limit = 254
+qdrant_threshold = 0.50
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -312,9 +312,9 @@ repeats = 2
 
 [ablations.tune_s065_c000_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.00
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -323,9 +323,9 @@ repeats = 2
 
 [ablations.tune_s065_c000_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.00
-candidate_limit = 25
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -334,9 +334,9 @@ repeats = 2
 
 [ablations.tune_s065_c000_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.00
-candidate_limit = 254
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -345,9 +345,9 @@ repeats = 2
 
 [ablations.tune_s065_c050_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.50
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -356,9 +356,9 @@ repeats = 2
 
 [ablations.tune_s065_c050_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.50
-candidate_limit = 25
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -367,9 +367,9 @@ repeats = 2
 
 [ablations.tune_s065_c050_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.50
-candidate_limit = 254
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -378,9 +378,9 @@ repeats = 2
 
 [ablations.tune_s065_c070_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.70
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -389,9 +389,9 @@ repeats = 2
 
 [ablations.tune_s065_c070_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.70
-candidate_limit = 25
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -400,9 +400,9 @@ repeats = 2
 
 [ablations.tune_s065_c070_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.70
-candidate_limit = 254
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -411,9 +411,9 @@ repeats = 2
 
 [ablations.tune_s065_c085_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -422,9 +422,9 @@ repeats = 2
 
 [ablations.tune_s065_c085_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 25
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -433,9 +433,9 @@ repeats = 2
 
 [ablations.tune_s065_c085_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.65
-jev_min_confidence = 0.85
-candidate_limit = 254
+qdrant_threshold = 0.65
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -444,9 +444,9 @@ repeats = 2
 
 [ablations.tune_s080_c000_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.00
-candidate_limit = 10
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -455,9 +455,9 @@ repeats = 2
 
 [ablations.tune_s080_c000_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.00
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -466,9 +466,9 @@ repeats = 2
 
 [ablations.tune_s080_c000_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.00
-candidate_limit = 254
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.00
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -477,9 +477,9 @@ repeats = 2
 
 [ablations.tune_s080_c050_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.50
-candidate_limit = 10
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -488,9 +488,9 @@ repeats = 2
 
 [ablations.tune_s080_c050_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.50
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -499,9 +499,9 @@ repeats = 2
 
 [ablations.tune_s080_c050_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.50
-candidate_limit = 254
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.50
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -510,9 +510,9 @@ repeats = 2
 
 [ablations.tune_s080_c070_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.70
-candidate_limit = 10
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -521,9 +521,9 @@ repeats = 2
 
 [ablations.tune_s080_c070_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.70
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -532,9 +532,9 @@ repeats = 2
 
 [ablations.tune_s080_c070_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.70
-candidate_limit = 254
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.70
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -543,9 +543,9 @@ repeats = 2
 
 [ablations.tune_s080_c085_k10]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.85
-candidate_limit = 10
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 10
 sql_generation = "plan"
 validate = false
 cache = true
@@ -554,9 +554,9 @@ repeats = 2
 
 [ablations.tune_s080_c085_k25]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.85
-candidate_limit = 25
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 25
 sql_generation = "plan"
 validate = false
 cache = true
@@ -565,9 +565,9 @@ repeats = 2
 
 [ablations.tune_s080_c085_k254]
 qdrant_collection = "sql_queries_benchmark_tuning"
-similarity_threshold = 0.80
-jev_min_confidence = 0.85
-candidate_limit = 254
+qdrant_threshold = 0.80
+jev_confidence_requirement = 0.85
+qdrant_candidate_limit = 254
 sql_generation = "plan"
 validate = false
 cache = true
@@ -579,9 +579,9 @@ repeats = 2
 
 [ablations.no_validation_plan_25_candidate]
 qdrant_collection = "sql_queries_emil"
-similarity_threshold = 0.65
-candidate_limit = 25
-jev_min_confidence = 0.7
+qdrant_threshold = 0.65
+qdrant_candidate_limit = 25
+jev_confidence_requirement = 0.7
 validate = false
 sql_generation = "plan"
 cache = true
@@ -590,9 +590,9 @@ repeats = 5
 
 [ablations.no_validation_direct_25_candidate]
 qdrant_collection = "sql_queries_emil"
-similarity_threshold = 0.65
-candidate_limit = 25
-jev_min_confidence = 0.7
+qdrant_threshold = 0.65
+qdrant_candidate_limit = 25
+jev_confidence_requirement = 0.7
 validate = false
 sql_generation = "direct"
 cache = true
@@ -601,9 +601,9 @@ repeats = 5
 
 [ablations.validation_plan_25_candidate]
 qdrant_collection = "sql_queries_emil"
-similarity_threshold = 0.65
-candidate_limit = 25
-jev_min_confidence = 0.7
+qdrant_threshold = 0.65
+qdrant_candidate_limit = 25
+jev_confidence_requirement = 0.7
 validate = true
 sql_generation = "plan"
 cache = true
@@ -612,9 +612,9 @@ repeats = 5
 
 [ablations.validation_direct_25_candidate]
 qdrant_collection = "sql_queries_emil"
-similarity_threshold = 0.65
-candidate_limit = 25
-jev_min_confidence = 0.7
+qdrant_threshold = 0.65
+qdrant_candidate_limit = 25
+jev_confidence_requirement = 0.7
 validate = true
 sql_generation = "direct"
 cache = true

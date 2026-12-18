@@ -152,10 +152,10 @@ the stage it ran in. The benchmark writes all of that into its result files.
 1. **Find similar templates.**
    - `embed_question`: the embedding service turns the question into a vector.
    - `qdrant_search`: Qdrant returns stored questions with a cosine similarity of at least
-     `similarity_threshold`, at most `candidate_limit` of them.
+     `qdrant_threshold`, at most `qdrant_candidate_limit` of them.
 2. **Choose a template.** `jev` decides whether one of the returned templates fits, or none.
    Jev is told to choose none when the requested result or filters differ, and sees the intent
-   and full template details. **Confidence gate:** a selection below `jev_min_confidence` is
+   and full template details. **Confidence gate:** a selection below `jev_confidence_requirement` is
    not reused; new SQL is generated instead.
 3. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
    template's parameters are filled in from the new question and the SQL runs. Reused
@@ -350,10 +350,10 @@ config loads.
   | Key | Meaning |
   |---|---|
   | `qdrant_collection` | The Qdrant collection that holds the templates (`sql_queries`) |
-  | `similarity_threshold` | Minimum Qdrant similarity for a stored question to become a Jev candidate (0-1) |
-  | `candidate_limit` | Maximum number of templates sent to Jev (1-254) |
+  | `qdrant_threshold` | Minimum Qdrant similarity for a stored question to become a Jev candidate (0-1) |
+  | `qdrant_candidate_limit` | Maximum number of templates sent to Jev (1-254) |
   | `jev_timeout_secs` | Timeout for the Jev call |
-  | `jev_min_confidence` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
+  | `jev_confidence_requirement` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
   | `validate` | Run LLM validation on newly generated SQL |
   | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
   | `cache` | Enable stored-template lookup and storage through Qdrant and Jev |
@@ -477,7 +477,7 @@ load_dotenv(".env")
 scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2_shuffled.json").resolve()
 pipeline = replace(
     load_config().pipeline, validate=False, sql_generation="plan", cache=True,
-    similarity_threshold=0.65, jev_min_confidence=0.85, candidate_limit=10,
+    qdrant_threshold=0.65, jev_confidence_requirement=0.85, qdrant_candidate_limit=10,
     qdrant_collection="sql_queries_benchmark_golden2",
 )
 run_matrix(

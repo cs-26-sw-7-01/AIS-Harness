@@ -32,9 +32,9 @@ class QueryReport:
     last_stage: str = ""
 
     # What the query cache (Qdrant + Jev) did.
-    # Stored questions Qdrant returned above `similarity_threshold`, and the best similarity.
+    # Stored questions Qdrant returned above `qdrant_threshold`, and the best similarity.
     qdrant_candidates: int = 0
-    top_similarity: float | None = None
+    qdrant_top_similarity: float | None = None
     qdrant_hit: bool = False
     # Candidates left after dropping unusable and duplicate templates: what Jev saw.
     jev_candidates: int = 0

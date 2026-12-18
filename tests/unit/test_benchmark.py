@@ -32,7 +32,7 @@ def answered_report(rows: list[dict], path: str = "generated") -> QueryReport:
     """A report as the pipeline returns it for a generated question that went through Jev."""
     return QueryReport(
         question=GOLDEN["question"], path=path, sql="SELECT mmsi FROM vessels", rows=rows, answer="Found 1.",
-        last_stage="answer", qdrant_candidates=2, top_similarity=0.9, qdrant_hit=True, jev_candidates=1,
+        last_stage="answer", qdrant_candidates=2, qdrant_top_similarity=0.9, qdrant_hit=True, jev_candidates=1,
         jev={"selected": False, "confidence": 0.4, "choice_probability": 0.5, "below_min_confidence": False,
              "input_tokens": 100, "output_tokens": 1},
         template_stored=True, validation_retries=1,

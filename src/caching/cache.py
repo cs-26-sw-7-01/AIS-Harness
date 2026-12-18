@@ -58,12 +58,12 @@ def find_cached_templates(
         points = qdrant().query_points(
             config.qdrant_collection,
             query=embedding,
-            score_threshold=config.similarity_threshold,
-            limit=config.candidate_limit,
+            score_threshold=config.qdrant_threshold,
+            limit=config.qdrant_candidate_limit,
             with_payload=True,
         ).points
     report.qdrant_candidates = len(points)
-    report.top_similarity = max((point.score for point in points), default=None)
+    report.qdrant_top_similarity = max((point.score for point in points), default=None)
     report.qdrant_hit = len(points) > 0
 
     # Similar questions often share one template, so only show each template once.

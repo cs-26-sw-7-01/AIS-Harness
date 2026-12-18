@@ -35,7 +35,7 @@ class Unresolved:
 
 
 # The LLM's answer must have exactly this shape; strict mode rejects "true" for true.
-class Selection(BaseModel):
+class ExtractedValue(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     value: Any
     evidence: str
@@ -45,7 +45,7 @@ class Selection(BaseModel):
 class Response(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     compatible: bool
-    parameters: dict[str, Selection]
+    parameters: dict[str, ExtractedValue]
 
 
 def fill_missing(question: str, template, resolved: dict[str, Any], unresolved: list[Unresolved]) -> dict[str, Any]:
@@ -83,11 +83,11 @@ def fill_missing(question: str, template, resolved: dict[str, Any], unresolved: 
     if not response.compatible or set(response.parameters) != names:
         raise PlanError("parameter extraction could not resolve this template")
 
-    return {slot.name: check_selection(question, template, slot, response.parameters[slot.name])
+    return {slot.name: check_extracted_value(question, template, slot, response.parameters[slot.name])
             for slot in unresolved}
 
 
-def check_selection(question: str, template, slot: Unresolved, selection: Selection) -> Any:
+def check_extracted_value(question: str, template, slot: Unresolved, extracted: ExtractedValue) -> Any:
     """The LLM's value must be grounded in the question: its evidence is a quote from it.
 
     Being one of the candidates checks the value; the evidence ties it to this question.
@@ -95,10 +95,10 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
     # Imported here because resolve.py imports this module.
     from src.caching.resolve import check_value
 
-    evidence = selection.evidence
+    evidence = extracted.evidence
     if not evidence.strip() or evidence not in question:
         raise PlanError(f"parameter '{slot.name}' lacks evidence in the question")
-    value = check_value(slot.extractor, selection.value)
+    value = check_value(slot.extractor, extracted.value)
 
     if slot.extractor == "name_fragment" and evidence.casefold().strip() != value.casefold():
         raise PlanError("name fragment does not match its evidence")
@@ -112,7 +112,7 @@ def check_selection(question: str, template, slot: Unresolved, selection: Select
             quoted_number = None
         if quoted_number != value:
             raise PlanError("numeric parameter does not match its evidence")
-        if any(operator != selection.operator for operator in template.operators_for(slot.name)):
+        if any(operator != extracted.operator for operator in template.operators_for(slot.name)):
             raise PlanError("numeric extraction would change the template operator")
     if slot.extractor == "mmsi" and not (re.fullmatch(r"\d+", evidence) and int(evidence) == value):
         raise PlanError("MMSI does not match its evidence")

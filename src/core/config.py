@@ -27,12 +27,12 @@ class ServerConfig:
 @dataclass(config=STRICT)
 class PipelineConfig:
     qdrant_collection: str
-    similarity_threshold: Annotated[float, Field(ge=0, le=1)]
+    qdrant_threshold: Annotated[float, Field(ge=0, le=1)]
     # The Jev API accepts at most 254 candidates per request.
-    candidate_limit: Annotated[int, Field(ge=1, le=254)]
+    qdrant_candidate_limit: Annotated[int, Field(ge=1, le=254)]
     jev_timeout_secs: Annotated[int, Field(ge=1)]
     # A Jev selection below this confidence is not reused; new SQL is generated instead.
-    jev_min_confidence: Annotated[float, Field(ge=0, le=1)]
+    jev_confidence_requirement: Annotated[float, Field(ge=0, le=1)]
     validate: bool
     sql_generation: Literal["plan", "direct"]
     cache: bool
