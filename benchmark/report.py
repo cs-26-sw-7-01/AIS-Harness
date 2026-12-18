@@ -100,10 +100,12 @@ def record_llm_call(
         })
 
 
-def record_db_query(purpose: str, ms: float, ok: bool, rows: int | None) -> None:
-    """Adds one database query to the current report. `rows` is None when the query failed."""
+def record_db_query(purpose: str, ms: float, ok: bool, rows: int | None, wait_ms: float | None = None) -> None:
+    """Adds one database query to the current report. `rows` is None when the query failed.
+    `wait_ms` is the part of `ms` spent waiting for a free pooled connection, when one was got."""
     report = current_report.get()
     if report is not None:
-        report.db_queries.append({
-            "purpose": purpose, "stage": report.last_stage, "ms": round(ms, 1), "ok": ok, "rows": rows,
-        })
+        entry = {"purpose": purpose, "stage": report.last_stage, "ms": round(ms, 1), "ok": ok, "rows": rows}
+        if wait_ms is not None:
+            entry["wait_ms"] = round(wait_ms, 1)
+        report.db_queries.append(entry)

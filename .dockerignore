@@ -1,0 +1,11 @@
+# Kept out of the backend image: secrets, local environments, the frontend (its own image) and results.
+.env
+.env.*
+!.env.example
+.venv/
+.git/
+frontend/
+benchmark/results/
+deploy/qos/results/
+**/__pycache__/
+.pytest_cache/

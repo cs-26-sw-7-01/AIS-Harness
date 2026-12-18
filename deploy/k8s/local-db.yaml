@@ -1,0 +1,78 @@
+# The local database: PostgreSQL with PostGIS inside the cluster. Applied by
+# `uv run deploy/cluster.py up --local`, which first creates the Secret "local-secrets".
+# The data is loaded with `uv run deploy/cluster.py ingest` (deploy/local/ingest.py).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  # Runs once, when the database is created. The app gets its own user that can only read: the
+  # tables the ingestion creates later are readable to it automatically.
+  create-app-user.sh: |
+    set -e
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+    CREATE EXTENSION IF NOT EXISTS postgis;
+    CREATE ROLE app LOGIN PASSWORD '$APP_PASSWORD';
+    GRANT USAGE ON SCHEMA public TO app;
+    ALTER DEFAULT PRIVILEGES FOR ROLE "$POSTGRES_USER" IN SCHEMA public GRANT SELECT ON TABLES TO app;
+    SQL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: imresamu/postgis:17-3.5  # PostGIS for amd64 and arm64 (postgis/postgis is amd64 only)
+          env:
+            - {name: POSTGRES_USER, value: ais}
+            - {name: POSTGRES_DB, value: ais}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: local-secrets, key: POSTGRES_PASSWORD}}
+            - name: APP_PASSWORD
+              valueFrom: {secretKeyRef: {name: local-secrets, key: APP_PASSWORD}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            # Over TCP: while the database is first set up, it only listens on a local socket.
+            exec: {command: ["pg_isready", "-h", "127.0.0.1", "-U", "ais", "-d", "ais"]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d/20-create-app-user.sh, subPath: create-app-user.sh}
+            # Parallel queries share memory through /dev/shm, which is tiny in a container by default.
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: {app: postgres}
+  ports:
+    - port: 5432

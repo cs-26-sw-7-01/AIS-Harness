@@ -34,7 +34,7 @@ def fake_db(monkeypatch):
             return FakeConnection(state["rows"], state["executed"], state["params"])
 
     monkeypatch.setattr(db, "pool", lambda: FakePool())
-    monkeypatch.setattr(db, "record_db_query", lambda *args: state["recorded"].append(args))
+    monkeypatch.setattr(db, "record_db_query", lambda *args, **kwargs: state["recorded"].append(args))
     for loader in (
         db.load_vessel_names, db.load_ship_types, db.load_cargo_types,
         db.load_type_of_mobile_values, db.load_position_fixing_devices, db.load_zone_names,

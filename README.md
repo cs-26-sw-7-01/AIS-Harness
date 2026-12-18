@@ -1,189 +1,215 @@
 # Question to SQL with a query-template cache
 
-A server that answers natural-language questions about vessels (AIS data) with SQL. An LLM
-writes a query plan, the plan becomes SQL, and the SQL runs against the database. Every
-template that works is stored in Qdrant. A later question that resembles a stored one can
-reuse its template without asking the LLM to write SQL again.
+Answers natural-language questions about vessels (AIS data) with SQL. An LLM writes a query
+plan, the plan becomes SQL, and the SQL runs against the database. Every template that works is
+stored in Qdrant, so a later, similar question can reuse it without the LLM writing SQL again.
 
-The repository also contains the web interface in `frontend/`, where you ask a question and
-see the vessels in the answer on a map, and a benchmark that runs the pipeline on a golden set
-of questions for several variants of the pipeline ("ablations") and writes the results to files.
+The repository also holds the web interface (a chat box next to a map), a benchmark that
+compares variants of the pipeline, and a Kubernetes setup with a QoS experiment.
+
+```mermaid
+flowchart LR
+    UI["Frontend<br>Next.js + map"] -- "POST /query" --> API["Backend<br>FastAPI"]
+    API --> EMB["Embedding service"]
+    API --> QD[("Qdrant<br>template cache")]
+    API --> JEV["Jev<br>picks a template"]
+    API --> LLM["LLM<br>writes and checks SQL"]
+    API --> DB[("PostgreSQL<br>AIS data, read-only")]
+```
+
+**Contents:** [Quick start](#quick-start) · [Project layout](#project-layout) · [Setup](#setup) ·
+[Running](#running) · [How a question is answered](#how-a-question-is-answered) ·
+[Configuration](#configuration) · [Testing and evaluation](#testing-and-evaluation) ·
+[Dependencies](#dependencies)
+
+## Quick start
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+   (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or on Windows
+   `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`) and
+   [Node.js](https://nodejs.org) 20.9 or newer.
+2. In the repository root:
+
+   ```
+   uv sync                 # Python (the version in .python-version) and the packages, into .venv/
+   cp .env.example .env    # then fill it in, see Setup
+   uv run dev.py           # backend on port 8080, web interface on http://localhost:3000
+   ```
+
+Run every command from the repository root through `uv run`: it uses `.venv/` without activating
+it, and keeps it in line with `uv.lock`. Or activate `.venv/` and leave `uv run` out.
+
+Without the team's database and servers, run it all in Kubernetes with [local data](#local-data).
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `server.py` | The HTTP server: `POST /query` |
+| `src/pipeline.py` | The steps of answering a question, in order |
+| `src/core/` | Config (`config.py`) and the database, LLM and Jev clients (`db.py`, `llm.py`, `jev.py`) |
+| `src/caching/` | The template cache (`cache.py`) and filling in parameters (`parameters.py`, `resolve.py`, `fill_missing.py`) |
+| `src/sql_generation/` | Query plan to SQL (`plan.py`, `build_sql.py`) and direct mode (`direct.py`) |
+| `src/validation/` | The LLM checks of new SQL |
+| `src/utils/answer.py` | The text answer, formatted from the rows |
+| `config.toml` | The settings that are not secret; `.env` holds the secrets |
+| `frontend/` | The web interface (Next.js) |
+| `benchmark/` | The benchmark (`main.py`), golden sets, scoring and the run report (`report.py`) |
+| `tests/` | Unit and integration tests, and the Locust load test |
+| `Dockerfile`, `frontend/Dockerfile` | The container images |
+| `deploy/` | The Kubernetes setup (`cluster.py`, `k8s/`), local data and AIS ingestion (`local/`), and the QoS experiment (`qos/`) |
+| `dev.py` | Starts the backend and the frontend together |
 
 Each file is one topic and can be read from top to bottom.
 
-## Set up to run locally
+## Setup
 
-The backend and web interface run on your computer, but the project is not fully
-self-contained. It needs an existing PostgreSQL/PostGIS database with the AIS schema and data.
-This repository does not include database creation, migration, or data-loading scripts.
+### `.env`
 
-### Requirements
+The secrets and per-machine settings, never committed. `.env.example` lists them all, with
+comments on choosing an LLM and a model. Empty values count as not set.
 
-- Git
-- [uv](https://docs.astral.sh/uv/)
-- [Node.js](https://nodejs.org/) 20.9 or newer (includes npm), for the web interface
-- Access to a PostgreSQL/PostGIS database containing `public.ais_all`, `public.vessels`, and
-  `public.zone`, with the AIS data loaded. The application uses read-only database connections.
-- A Qdrant instance. The server connects to Qdrant at startup, even if template caching is off.
-- An LLM provider. With the default `cache = true` setting, you also need a TypeSafe Jev API
-  key and an embedding-service endpoint.
+| Settings | For |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL with the AIS data, reached over Tailscale |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_API_URL` | The LLM, see below |
+| `TYPESAFE_API_KEY`, `JEV_MODEL` | Jev, [TypeSafe's System One API](https://docs.typesafe.ai/introduction) (key in the [TypeSafe console](https://console.typesafe.ai/keys)); `JEV_MODEL` defaults to `jev-latest` |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant, which stores the templates |
+| `EMBED_URL` | The embedding service, which turns a question into a vector |
 
-The database, its credentials, and the embedding service are not provisioned by this repository.
-Ask the project maintainers for access details. If you do not have the database and service
-access, you can still run the unit tests, but not the complete application.
+The database must already exist with its data; this code only reads it, over read-only
+connections. To run the database, Qdrant and the embedding service yourself, see
+[Local data](#local-data). Otherwise, ask the project maintainers for access; without it, the
+unit tests still run, but not the full app.
 
-### 1. Install uv
+- The server connects to Qdrant at startup, even with `cache = false`. For a small local
+  instance: `docker run -d --name ais-harness-qdrant -p 6333:6333 -p 6334:6334 -v
+  ais-harness-qdrant:/qdrant/storage qdrant/qdrant`, then `QDRANT_URL=http://localhost:6333`
+  and an empty `QDRANT_API_KEY`.
+- With `cache = true` (the default), Jev and the embedding service are needed too. `EMBED_URL`
+  must accept `{"texts": ["question"]}` and return a 384-dimensional embedding.
 
-Install uv using the command for your system ([other installation methods](https://docs.astral.sh/uv/getting-started/installation/)):
+### LLM
 
-```sh
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+Every LLM call goes through `prompt_llm` in `src/core/llm.py`, which calls the provider's
+OpenAI-compatible chat API and times out after 120 s unless the caller sets less.
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-### 2. Clone and install dependencies
-
-```sh
-git clone https://github.com/cs-26-sw-7-01/AIS-Harness.git
-cd AIS-Harness
-uv sync
-```
-
-`uv sync` installs the Python version from `.python-version` and the pinned dependencies in
-`uv.lock` into `.venv/`.
-
-### 3. Create and configure `.env`
-
-Create a local `.env` from the example. In PowerShell, use:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-On macOS/Linux:
-
-```sh
-cp .env.example .env
-```
-
-Edit `.env` and provide the settings below:
-
-1. `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` for the database. If the
-   database is available only through Tailscale, connect to that network first.
-2. `QDRANT_URL` and `QDRANT_API_KEY`. For a small local development instance, you can run
-   Qdrant with Docker:
-
-   ```sh
-   docker run -d --name ais-harness-qdrant -p 6333:6333 -p 6334:6334 -v ais-harness-qdrant:/qdrant/storage qdrant/qdrant
-   ```
-
-   In `.env`, set `QDRANT_URL=http://localhost:6333` and leave `QDRANT_API_KEY` empty.
-   If you already have Qdrant, use its URL and key instead.
-3. `LLM_PROVIDER` and the matching `LLM_API_KEY` (and optionally `LLM_MODEL`). Keep only one
-   provider configuration active in `.env`. For a local Ollama model, install and start Ollama,
-   then pull the model named in `LLM_MODEL`; Ollama does not require an API key.
-4. With `cache = true` in `config.toml` (the default), set `TYPESAFE_API_KEY` and `EMBED_URL`.
-   The embedding endpoint must accept `{"texts": ["question"]}` and return a 384-dimensional
-   embedding. To try the app without cache lookups, set `cache = false`; this skips Jev and
-   embeddings, but Qdrant is still needed at server startup.
-
-Never commit `.env`; it contains credentials and is excluded by `.gitignore`.
-
-Run the commands in this README from the repository root through `uv run`. It uses `.venv/`
-without requiring activation and syncs dependencies from `uv.lock` when needed. To run
-`python` or `pytest` directly instead, activate `.venv/` (`source .venv/bin/activate` on
-macOS/Linux or `.venv\Scripts\Activate.ps1` on Windows). Secrets and per-machine settings
-belong in `.env`; non-secret pipeline settings are in `config.toml`.
-
-### LLM providers
-
-All LLM calls go through `prompt_llm` in `src/core/llm.py`, which calls the provider's
-OpenAI-compatible chat completions endpoint. A call times out after 120 seconds unless it sets
-a shorter limit.
-
-| `LLM_PROVIDER` | Default model | API key |
+| `LLM_PROVIDER` | Default model | Key |
 |---|---|---|
 | `groq` (default) | `openai/gpt-oss-20b` | [console.groq.com/keys](https://console.groq.com/keys) |
 | `gemini` | `gemini-3.5-flash-lite` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `xai` | `grok-4.7` | [console.x.ai](https://console.x.ai) |
 | `cerebras` | `gpt-oss-120b` | [cloud.cerebras.ai](https://cloud.cerebras.ai) |
 | `openrouter` | `openai/gpt-oss-20b` | [openrouter.ai/keys](https://openrouter.ai/keys) |
-| `claude` | see `PROVIDERS` in `src/core/llm.py` | an Anthropic API key |
-| `ollama` | `gemma4:e4b` | not needed, runs locally (`ollama pull gemma4:e4b` first) |
+| `claude` | `claude-sonnet-5-5` | an Anthropic API key |
+| `ollama` | `gemma4:e4b` | none; runs locally (`ollama pull <model>` first) |
 
-Empty values in `.env` count as not set. To support another provider, add one line to
-`PROVIDERS` in `src/core/llm.py`.
+`LLM_MODEL` picks another model, and `LLM_API_URL` another address with the same API, such as an
+Ollama on another machine. A new provider is one line in `PROVIDERS`.
 
-### Jev
+## Running
 
-Jev chooses among the stored templates that Qdrant found. It is
-[TypeSafe's System One API](https://docs.typesafe.ai/introduction): create a key in the
-[TypeSafe console](https://console.typesafe.ai/keys) and set `TYPESAFE_API_KEY`. `JEV_MODEL`
-is optional and defaults to `jev-latest`.
-
-## Run the app
+### Everything
 
 ```
-uv run dev.py
+uv run dev.py                                            # backend :8080, frontend http://localhost:3000
+uv run dev.py --backend-port 8081 --frontend-port 3001   # when a port is taken
 ```
 
-This starts the backend on port 8080 and the web interface on http://localhost:3000, and stops
-both on Ctrl+C. The backend restarts when a Python file changes, and the page reloads when the
-frontend code changes. The frontend's npm packages are installed first when they are missing or
-out of date. If a port is taken by another program, it says so; choose other ports with
-`uv run dev.py --backend-port 8081 --frontend-port 3001`. The next two sections run each part on
-its own.
+It installs the frontend's npm packages when needed, restarts the backend when a Python file
+changes, reloads the page when the frontend changes, and stops both on Ctrl+C.
 
-## Run the server
+### Backend only
 
 ```
-uv run uvicorn server:app --port 8080
-```
-
-At startup the server creates the Qdrant collection if it does not exist.
-
-```
+uv run uvicorn server:app --port 8080     # or: uv run server.py, on the address in config.toml
 curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
      -d '{"prompt": "what is the call sign of the vessel with IMO 9380673"}'
 ```
 
-The response includes the matching vessel rows, a text answer, and its origin:
-`{"vessels": [<rows>], "answer": "<text answer>", "origin": "cached" | "generated" | "unanswerable"}`.
-`cached` means the request selected a stored query template, including when that template could
-not be filled and the pipeline generated fresh SQL as a fallback. `generated` means no cached
-template was selected. `unanswerable` means the generated plan failed its consistency check, so
-nothing was run or stored. A pipeline failure gives status 500 with the failing stage and the error
-in `detail`. FastAPI serves the API description at `/docs`.
+The response holds the matching vessel rows, a text answer and its origin:
+`{"vessels": [<rows>], "answer": "<text>", "origin": "cached" | "generated" | "unanswerable"}`.
+`cached` means a stored query template was selected, also when it could not be filled in and
+fresh SQL was generated as a fallback; `generated` means no stored template was selected;
+`unanswerable` means the generated plan failed its consistency check, so nothing was run or
+stored. A failure is status
+500 with the failing stage in `detail`. The API description is at `/docs`. At startup the server
+creates the Qdrant collection if it is missing. Every log line carries a request id, which the
+frontend sends with its question, so a question can be followed from the browser into the server
+logs.
 
-## Run the frontend
-
-The web interface in `frontend/` is a Next.js app (React and TypeScript, with MapLibre for the
-map). With the server running:
-
-```
-cd frontend
-npm ci          # once, and again after package-lock.json changes
-npm run dev     # http://localhost:3000
-```
-
-It sends each question to the server at `http://localhost:8080`, or at `NEXT_PUBLIC_API_URL`
-when that is set (`frontend/lib/sendQuery.ts`), and shows the answer next to a map of the rows
-that have a position.
-
-## Run the tests
+### Frontend only
 
 ```
-uv run pytest -m "not integration"        # unit tests: fast, no network
-uv run pytest tests/unit                  # the same: the database and the paid APIs are faked
-uv run pytest tests/integration           # real database, Qdrant, LLM and Jev; needs .env
+cd frontend && npm ci && npm run dev     # http://localhost:3000
 ```
 
-The integration tests cost a little money: they send three golden questions through a
-benchmark run and one golden question through the HTTP endpoint. They use their own Qdrant
-collection (`sql_queries_test`) and remove it afterwards.
+A Next.js app (React, TypeScript, MapLibre). It sends questions to `http://localhost:8080`, or to
+`NEXT_PUBLIC_API_URL`, and shows the answer next to a map of the rows that have a position.
+
+### Kubernetes
+
+A local cluster in Docker, made by [kind](https://kind.sigs.k8s.io): a control plane and two
+worker nodes. Needs Docker, kind and kubectl (on macOS: `brew install kind kubectl`).
+
+```
+uv run deploy/cluster.py up                      # build the images, create the cluster, deploy
+uv run deploy/cluster.py up --ollama gemma3:1b   # the same, with this computer's Ollama as the LLM
+uv run deploy/cluster.py up --local              # the same, with the database and Qdrant in the cluster
+uv run deploy/cluster.py ingest                  # load AIS data into that database
+uv run deploy/cluster.py ui                      # Headlamp, a web UI for the cluster
+uv run deploy/cluster.py status                  # the copies, and the node each one runs on
+uv run deploy/cluster.py down                    # delete the cluster, and the data in it
+```
+
+The frontend is then on http://localhost:30030 and the backend on http://localhost:30080: three
+backend and two frontend copies spread over the nodes (`deploy/k8s/app.yaml`), with `.env` stored
+as a Secret. Kubernetes sends requests only to copies that pass their readiness check, restarts
+copies that crash, and takes a copy out of rotation before it stops. To see it, delete a backend
+pod in the UI and keep using the app. Headlamp has no users of its own: `ui` prints a token whose
+account, through its role bindings, decides what you may do. Running `up` again rebuilds the
+images and restarts the copies.
+
+### Local data
+
+`up --local` runs the database, Qdrant and the embedding service in the cluster instead of on the
+team's servers (`deploy/k8s/local-db.yaml` and `local.yaml`), and `ingest` fills the database with AIS data:
+
+```
+ollama pull hf.co/CompendiumLabs/bge-small-en-v1.5-gguf:F16   # the embedding model
+uv run deploy/cluster.py up --local                    # add --ollama gemma3:1b for a local LLM as well
+uv run deploy/cluster.py ingest                        # the newest 3 days with data, 00:00-01:00 of each day
+uv run deploy/cluster.py ingest --last 7               # the newest 7 days with data
+uv run deploy/cluster.py ingest --from 2026-09-08 --to 2026-09-14   # those days and every day between them
+uv run deploy/cluster.py ingest 2026-09-10 --hours 6   # more of one day; 24 is all of it
+```
+
+The newest days are the newest the Danish Maritime Authority has published, which is a few days
+before today. Production's database holds 2026-09-08 to 2026-09-14: the app's description of the
+data for the LLM (`TABLE_METADATA` in `src/core/db.py`) names those days, and the benchmark asks
+about them, so load them with `--from` and `--to` to get the same answers as production.
+
+| | With `--local` |
+|---|---|
+| PostgreSQL + PostGIS, Qdrant | In the cluster, on volumes. The backend connects as a user that can only read |
+| Embedding service | In the cluster (`deploy/local/embedder.py`), running the team service's model, `BAAI/bge-small-en-v1.5`, on this computer's Ollama: the same vectors, so the same templates are reused |
+| LLM | As in `.env`, or Ollama with `--ollama` |
+| Jev | Still TypeSafe's API (`TYPESAFE_API_KEY`) |
+
+`ingest` runs `deploy/local/ingest.py` in the cluster as a Job and shows its output:
+
+1. **Download:** each day's zip from the [Danish Maritime Authority](http://aisdata.ais.dk) is
+   unzipped while it streams, and only the hours asked for are read. Every day is checked first,
+   so a day that is not published yet stops the ingestion before anything changes.
+2. **Load:** the vessel reports (Class A and B) go into the day's table, `aisdk-<day>`, with the
+   production tables' indexes and day bound. A day loaded again is replaced.
+3. **Views:** `ais_all` and `vessels` are rebuilt over every loaded day, and `zone` is loaded from
+   [GeoNames](https://www.geonames.org): every place in Denmark, as in production.
+4. **Restart:** the backend copies restart, since they read the vessel and zone names once.
+
+An hour of a day is about 700,000 reports and 250 MB, and loads in about 8 s; a week takes about
+2 minutes and 1.7 GB of disk. The data survives `up` and goes with `down`. To look at
+it: `kubectl --context kind-sw7 exec -it postgres-0 -- psql -U ais`.
 
 ## How a question is answered
 
@@ -339,73 +365,158 @@ expression, so the database uses that index. An unknown zone name fails resoluti
 
 ### Direct mode
 
-With `sql_generation = "direct"` the LLM writes the SQL itself, with `{{placeholders}}` for
-the parameters (`direct.py`). Parameter resolution, validation, storing and reuse work the
-same as in plan mode. Because this SQL is not built from fixed blocks, it must pass a
-read-only check before it runs: exactly one `SELECT` statement, only over `ais_all`,
-`vessels` and `zone`, and no unsafe functions such as `pg_*`. The check parses the SQL with
-`sqlglot`. The template cache holds one kind of template, so empty the Qdrant collection
-when switching mode on a server.
+With `sql_generation = "direct"` the LLM writes the SQL with `{{placeholders}}`
+(`src/sql_generation/direct.py`); everything else works as in plan mode. The SQL must first pass a
+read-only check, parsed with `sqlglot`: one `SELECT`, only over `ais_all`, `vessels` and `zone`,
+and no unsafe functions such as `pg_*`. Qdrant holds one kind of template, so empty it when
+switching modes.
 
 ### Validation
 
-`validation.validate` checks newly generated SQL. One attempt:
-
-1. An LLM splits the question into structured parts, to strip noise from it.
-2. An LLM compares the SQL with the question. It may report an error but not rewrite the SQL.
-3. The SQL runs.
-4. An LLM judges whether the returned rows answer the question. It sees at most 20,000
-   characters of rows, so a query that returns a whole table cannot produce a huge paid prompt.
-
-Any failure (a step that errors, a database error, or a "no" in step 4) adds its error to a
-list and goes **back to plan generation**: the LLM writes a new plan (or new direct SQL)
-with the earlier errors in its prompt, including the reasoning from step 4, and the attempt
-starts again. After 3 retries it gives up with all the errors listed. The template that is
-stored afterwards is the one that produced the final SQL.
+`src/validation/validation.py` checks new SQL: an LLM splits the question into structured parts,
+an LLM compares the SQL with the question (it may object, not rewrite), the SQL runs, and an LLM
+judges whether the rows answer the question (seeing at most 20,000 characters of rows). A failure
+goes back to step 4 with the errors, including the judge's reasoning, in the prompt. After 3
+retries it gives up and lists every error.
 
 ## Configuration
 
-`config.toml` in the repository root. There are no command-line arguments: everything that
-can be chosen is in this file or in `.env`. Unknown or misspelled keys are rejected when the
-config loads.
+`config.toml`, with `.env` for the secrets; there are no command-line arguments. Unknown keys are
+rejected when the config loads.
 
-- `[server]`: `address`, used by `uv run server.py`. With `uv run uvicorn server:app` you pass
-  `--host` and `--port` yourself.
-- `[pipeline]`: the pipeline **as the server runs it**. Every key is required.
+| Section | Holds |
+|---|---|
+| `[server]` | `address`, used by `uv run server.py` |
+| `[pipeline]` | The pipeline as the server runs it; every key is required (below) |
+| `[benchmark]` | `ablations` to run, in order; optional `limit` (only the first N questions) and `reference`, recorded in the manifest (default: the first ablation) |
+| `[ablations.<name>]` | A benchmark variant: `[pipeline]` with only the listed keys changed (never another ablation), plus `repeats` (default 1) |
 
-  | Key | Meaning |
-  |---|---|
-  | `qdrant_collection` | The Qdrant collection that holds the templates (`sql_queries`) |
-  | `qdrant_threshold` | Minimum Qdrant similarity for a stored question to become a Jev candidate (0-1) |
-  | `qdrant_candidate_limit` | Maximum number of templates sent to Jev (1-254) |
-  | `jev_timeout_secs` | Timeout for the Jev call |
-  | `jev_confidence_requirement` | Jev selections below this confidence (0-1) are not reused; new SQL is generated instead. 0 reuses every selection |
-  | `validate` | Run LLM validation on newly generated SQL |
-  | `sql_generation` | `"plan"`: the LLM writes a query plan that is built into SQL. `"direct"`: the LLM writes the SQL itself |
-  | `cache` | Enable stored-template lookup and storage through Qdrant and Jev |
-
-- `[benchmark]`: what `uv run -m benchmark.main` runs.
-
-  | Key | Meaning |
-  |---|---|
-  | `ablations` | The ablations to run, in this order. Each name once |
-  | `limit` | Optional: only the first N golden questions, for a quick and cheap test |
-  | `reference` | Optional: recorded in the manifest as the reference ablation (default: the first one listed) |
-
-- `[ablations.<name>]`: variants of `[pipeline]` for the benchmark only. The server never
-  reads them. Each table is `[pipeline]` with only the keys it lists changed; ablations do
-  not inherit from each other. `repeats` is the one key that is not a pipeline setting: how
-  many times the benchmark runs that ablation (default 1). Names may contain letters,
-  digits, `_` and `-`.
-
-  ```toml
-  [ablations.with_validation]
-  validate = true       # switches the validation stage on
-  repeats = 10          # optional
-  ```
+| `[pipeline]` key | Meaning |
+|---|---|
+| `qdrant_collection` | The Qdrant collection with the templates |
+| `qdrant_threshold` | Minimum similarity (0-1) for a stored question to reach Jev |
+| `qdrant_candidate_limit` | Maximum number of templates sent to Jev (1-254) |
+| `jev_timeout_secs` | Timeout of the Jev call |
+| `jev_confidence_requirement` | Jev picks below this (0-1) are not reused; 0 reuses them all |
+| `validate` | Validate new SQL with the LLM |
+| `sql_generation` | `"plan"` or `"direct"` |
+| `cache` | Look up and store templates through Qdrant and Jev; `false` is the no-cache baseline |
 
 
-## Benchmark
+## Testing and evaluation
+
+### Tests
+
+```
+uv run pytest -m "not integration"    # unit tests: fast, no network
+uv run pytest tests/integration       # the real database, Qdrant, LLM and Jev: needs .env, costs a little
+```
+
+The integration tests send three golden questions through a benchmark run and one through the
+HTTP endpoint, in their own Qdrant collection, which they remove. With a `.env` present, a bare
+`uv run pytest` runs them too.
+
+### Load test
+
+```
+uv run locust -f tests/load_testing/locust.py --host http://localhost:8080    # UI on http://localhost:8089
+```
+
+Simulated users ask the questions in `tests/load_testing/questions.json` of a running server,
+through the whole pipeline, so it calls the real LLM, Jev and services.
+
+### QoS experiment
+
+```
+uv run deploy/qos/experiment.py                           # every family once, 60 s runs (~25 min)
+uv run deploy/qos/experiment.py --suite full --repeat 3   # more scenarios, each three times (~2 h)
+uv run deploy/qos/experiment.py --only load,crash         # some of the families
+uv run deploy/qos/experiment.py --llm gemma4:e2b          # this computer's Ollama instead of the fake LLM
+uv run deploy/qos/experiment.py --dry-run                 # only show what would run, and how long it takes
+```
+
+Runs in the Kubernetes cluster, in its own namespace. Locust puts load on a backend whose pipeline
+is simulated (`deploy/qos/sim_server.py`): the real server and `llm.py`, but each question makes
+two LLM calls and skips the other services, so it costs nothing. The LLM is a fake one
+(`deploy/qos/fake_llm.py`, about 1.4 s per call, with no limit): a single Ollama answers one call
+at a time for every copy, so with it more copies cannot answer more. About 12 users fill one copy
+(it answers 8 questions at once, and each user pauses 1-2 s between questions).
+
+| Family | What happens | What it shows |
+|---|---|---|
+| `load` | 1 and 3 copies with 12, 24 and 48 users (full: 6 to 72) | Where answers slow down and start to fail |
+| `scaling` | 1, 3 and 6 copies (full: 1, 2, 3, 6), 24 users per copy | How many answers/s more copies give |
+| `crash` | One copy's process killed halfway (full: also two at once) | The failed requests and the time without answers |
+| `frozen` | A worker node frozen for a minute (`docker pause`), as a hung machine | Kubernetes notices it after 40-50 s, a crash after 1 s |
+| `update` | A rolling update during the load | Whether replacing every copy loses requests |
+| `llm` | The fake LLM at 5 s per call, then failing 10% of its calls | How trouble at the LLM reaches the users |
+| `overload` | 1 copy with 60 users, without and with a limit of 8 waiting questions | Turning questions away at once instead of making everyone wait |
+
+The table, three charts and the request logs go to `deploy/qos/results/<time>/report.md`. All the
+kind nodes share this computer, so more copies show the scaling past one copy's limit, not the
+gain from more hardware.
+
+### Cache experiment
+
+```
+uv run deploy/cluster.py up --local                                            # the cluster's own database, Qdrant and embedder
+uv run deploy/cluster.py ingest --from 2026-09-08 --to 2026-09-14 --hours 24   # the golden sample's week, all of it
+uv run deploy/qos/cache_experiment.py                                          # 1 user, then 4 users, all 110 golden questions each
+uv run deploy/qos/cache_experiment.py --users 4 --same-order                   # 4 users asking each new question at the same moment
+```
+
+The golden questions go through the real pipeline in the cluster, starting from an empty template
+cache. Each user asks every question once, in its own random order, so later askers can reuse the
+templates earlier ones stored, also for other questions of the same shape. The backend says how it
+made each answer in response headers (`server.py`): `X-Answer-Path` (`cache_reuse`,
+`cache_fallback`, `generated` or `failed`), `X-LLM-Calls`, `X-Jev-Calls` and `Server-Timing`. The
+report in `deploy/qos/results/cache-<time>/` shows the share of answers from stored templates as
+the cache fills, the response times of reused and new SQL, where the time goes stage by stage, the
+paid calls made, and the questions that got new SQL more than once.
+
+**It costs money:** once the cache holds templates, nearly every question goes to Jev (TypeSafe's
+paid API), and new SQL takes several calls to the LLM in `.env`. It asks before it starts, and it
+refuses to run unless the backend uses the cluster's own Qdrant, since every run empties the
+template cache. Loading the whole week takes about 42 GB in Docker.
+
+### Scaling experiment
+
+```
+uv run deploy/cluster.py up --local-cache                                   # Qdrant and the embedder in the cluster, the group's database
+uv run deploy/qos/scale_experiment.py --dry-run                             # what would run, how many questions, how long
+uv run deploy/qos/scale_experiment.py                                       # 10 -> 25 -> 50 -> 100 -> 200 -> 400 users on 1, 3 and 6 copies
+uv run deploy/qos/scale_experiment.py --copies 1 --steps 10 50              # only QR6's two loads
+uv run deploy/qos/window_experiment.py                                      # QR7: questions over 1, 3 and 7 days
+uv run deploy/qos/scale_report.py deploy/qos/results/scale-<time>           # redraw the charts of a run
+```
+
+The real pipeline, with the settings of `[ablations.qos]` in `config.toml` (plan generation, no
+validation, s=0.65, c=0.70, k=25), which the backend runs when `PIPELINE_ABLATION=qos` is set
+(the experiments set it). Each Locust user (`deploy/qos/scale_locustfile.py`) asks random
+questions from golden sets A and B and pauses 10-30 s between them; the users grow in steps of
+5 minutes, and each run starts from an empty template cache (`--warm` fills it first). The
+backend says how it made each answer in its headers: `X-Answer-Path`, `X-LLM-Calls`,
+`X-LLM-Tokens`, `X-Jev-Calls`, `X-Jev-Tokens`, `X-DB-Wait-Ms` (time spent waiting for one of the
+copy's 10 database connections) and `Server-Timing`.
+
+`deploy/qos/results/scale-<time>/` gets every request (`requests-<copies>c-r<repeat>.csv`), the
+CPU and memory of the kind nodes (`resources-*.csv`), a tidy `summary.csv` with one row per copy
+count, repeat and step (answers/s, failed share, reuse share, p50/p95/p99 overall, for reused
+templates and for new plans, tokens per question, database wait and time per stage group), and
+charts as PDF for the paper and PNG: throughput, p95 against the QR5 limits, failed requests
+against QR6's 1%, database wait, reuse over time and where the time goes. The first minute of each
+step is left out, while the users start.
+
+The time-window experiment asks four questions about 1, 3 and 7 days of the stored week and
+compares their database time (`fig_window_relative` against QR7's +20%). The group's database
+holds the whole week, so it shows how the time grows with the period a question covers, not with
+the stored data.
+
+Both call the real LLM, Jev and the group's database, and ask before they start. The database is
+shared: run them when no one else is benchmarking against it. All the kind nodes and Locust share
+this computer, so more copies show how far one machine goes, not what more hardware would add.
+
+### Benchmark
 
 The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
 rows and answer origins) through the pipeline for one or more ablations and writes the
@@ -422,7 +533,7 @@ It prints the results directory (`benchmark/results/<time>`) when it finishes.
 Don't run it against a Qdrant whose templates you want to keep. It also calls the paid LLM
 and Jev APIs for every question; use `limit` for a cheap first try.
 
-### Run the cache tuning screen
+#### Run the cache tuning screen
 
 [config.toml](config.toml) defines all 36 combinations of similarity thresholds `0.50`,
 `0.65`, `0.80`; Jev confidence cutoffs `0.00`, `0.50`, `0.70`, `0.85`; and candidate limits
@@ -448,9 +559,9 @@ embedding service and the database snapshot fixed throughout the screen. For a c
 test, select one tuning ablation, set `limit = 3` and its `repeats = 1`; even that calls the
 paid services and resets the tuning collection.
 
-### Second shuffled golden set
+#### Second shuffled golden set
 
-[benchmark/golden_sample_2_shuffled.json](benchmark/golden_sample_2_shuffled.json) contains
+[benchmark/golden_sample_2.json](benchmark/golden_sample_2.json) contains
 100 newly authored questions in a mixed order (shuffle seed `20261201`), rather than a
 permutation of the original set. Expected answers were authored using independent read-only
 SQL and frozen in the JSON file. They are never given to the question-answering models.
@@ -471,7 +582,7 @@ from benchmark.main import run_matrix
 from src.core.config import Ablation, load_config
 
 load_dotenv(".env")
-scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2_shuffled.json").resolve()
+scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2.json").resolve()
 pipeline = replace(
     load_config().pipeline, validate=False, sql_generation="plan", cache=True,
     qdrant_threshold=0.65, jev_confidence_requirement=0.85, qdrant_candidate_limit=10,
@@ -493,7 +604,7 @@ counts, substring search and missing-value predicates. Maximum/minimum numeric v
 be expressed by sorting and taking the first report; the maximum-speed reference uses `sog`
 as its output key. These are bounded operations, not support for arbitrary SQL or nested OR.
 
-### How a benchmark invocation works
+#### How a benchmark invocation works
 
 - **Run order:** ablations run round-robin. Round N runs every ablation that has at least N
   repeats, and the order rotates every round, so no ablation always gets the cold start.
@@ -511,7 +622,7 @@ as its output key. These are bounded operations, not support for arbitrary SQL o
 Time-specific golden questions use minute precision (`HH:MM`). Their expected rows come from
 the newest report for the requested vessel in that minute.
 
-### Results
+#### Results
 
 Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`:
 
@@ -525,21 +636,18 @@ counts and a SHA-256 of the full result are kept, and scoring compares through t
 
 ## Dependencies
 
-Dependencies are declared in `pyproject.toml` and pinned to exact versions in `uv.lock`; commit
-both. `uv add <package>` and `uv remove <package>` change both files, and `uv lock --upgrade`
-moves the pins to the newest versions. pytest, locust and watchfiles are in the `dev` group.
-`uv sync` installs it; `uv sync --no-default-groups` installs only what the server needs. The frontend's packages are
-in `frontend/package.json` and `frontend/package-lock.json`, managed with npm.
+`pyproject.toml` declares them and `uv.lock` pins them; commit both. `uv add <package>` and
+`uv remove <package>` update both, and `uv lock --upgrade` moves the pins. `uv sync` also
+installs the `dev` and `qos` groups; `uv sync --no-default-groups` installs only what the
+server needs. The frontend's packages are managed with npm (`frontend/package.json`).
 
 | Package | Why |
 |---|---|
-| `fastapi` | The HTTP server and its request/response models. Brings Pydantic, also used for the plan and the config |
-| `uvicorn` | Runs the FastAPI app |
-| `httpx` | HTTP calls to the LLM, Jev and the embedding service; FastAPI's TestClient needs it too |
-| `psycopg[binary,pool]` | PostgreSQL driver with a small connection pool |
+| `fastapi`, `uvicorn` | The HTTP server. FastAPI brings Pydantic, also used for the plan and the config |
+| `httpx` | Calls to the LLM, Jev and the embedding service |
+| `psycopg[binary,pool]` | PostgreSQL, with a small connection pool |
 | `qdrant-client` | Stores and searches the templates |
-| `sqlglot` | Parses SQL for direct mode's read-only check. Deciding by hand whether LLM-written SQL is a single harmless `SELECT` would be long and easy to get wrong |
+| `sqlglot` | Parses direct-mode SQL for the read-only check |
 | `python-dotenv` | Reads `.env` |
-| `pytest` | Tests |
-| `locust` | Load tests against a running server, in `tests/load_testing/` |
-| `watchfiles` | Lets `uv run dev.py` restart the backend when a Python file changes, without scanning `frontend/` and `.venv/` |
+| `pytest`, `locust`, `watchfiles` (dev) | Tests, the load test, and backend reloads in `dev.py` |
+| `matplotlib` (qos) | The charts of the QoS experiments in `deploy/qos/` |

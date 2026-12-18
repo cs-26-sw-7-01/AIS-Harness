@@ -1,0 +1,83 @@
+# The local template cache: Qdrant and the embedding service inside the cluster. Applied by
+# `uv run deploy/cluster.py up --local` (with local-db.yaml's database) and by `up --local-cache`
+# (with the database from .env), after the Secret "local-secrets" (the Qdrant key) exists.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: qdrant
+spec:
+  serviceName: qdrant
+  replicas: 1
+  selector:
+    matchLabels: {app: qdrant}
+  template:
+    metadata:
+      labels: {app: qdrant}
+    spec:
+      containers:
+        - name: qdrant
+          image: qdrant/qdrant:v1.20.2  # the same minor version as qdrant-client
+          env:
+            - name: QDRANT__SERVICE__API_KEY
+              valueFrom: {secretKeyRef: {name: local-secrets, key: QDRANT_API_KEY}}
+          ports:
+            - containerPort: 6333
+          readinessProbe:
+            httpGet: {path: /readyz, port: 6333}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: storage, mountPath: /qdrant/storage}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qdrant
+spec:
+  selector: {app: qdrant}
+  ports:
+    - port: 6333
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embedder
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: embedder}
+  template:
+    metadata:
+      labels: {app: embedder}
+    spec:
+      containers:
+        - name: embedder
+          image: sw7-backend:dev
+          imagePullPolicy: Never
+          command: ["uvicorn", "deploy.local.embedder:app", "--host", "0.0.0.0", "--port", "8000"]
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: embedder
+spec:
+  selector: {app: embedder}
+  ports:
+    - port: 8000

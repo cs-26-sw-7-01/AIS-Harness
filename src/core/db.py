@@ -42,15 +42,19 @@ def pool() -> ConnectionPool:
 def fetch_all(sql: str, purpose: str, params: tuple | None = None) -> list[tuple]:
     """Runs one query and records it (purpose, time, row count) in the current report."""
     started = time.perf_counter()
+    waited = None
     rows = None
     try:
         with pool().connection() as connection:
+            # The time spent waiting for a free connection: under load, every copy's ten are busy.
+            waited = time.perf_counter()
             query = connection.execute(sql) if params is None else connection.execute(sql, params)
             rows = query.fetchall()
         return rows
     finally:
         elapsed_ms = (time.perf_counter() - started) * 1000
-        record_db_query(purpose, elapsed_ms, rows is not None, None if rows is None else len(rows))
+        wait_ms = None if waited is None else (waited - started) * 1000
+        record_db_query(purpose, elapsed_ms, rows is not None, None if rows is None else len(rows), wait_ms=wait_ms)
 
 
 def query_db(sql: str, purpose: str = "query") -> list[dict]:
