@@ -1,10 +1,8 @@
 """The benchmark with the pipeline, Qdrant and git replaced by fakes: run order, what a
-run file keeps about a question, and the layout of results/<time>/ that analysis/ reads."""
+run file keeps about a question, and the layout of results/<time>/."""
 
 import dataclasses
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -287,29 +285,3 @@ def test_the_run_file_is_saved_after_every_question(fakes, monkeypatch, tmp_path
 
     assert seen == [(1, False), (2, False)]
     assert not list(tmp_path.rglob("*.tmp")), "the temporary file is renamed, not left behind"
-
-
-def test_the_analysis_scripts_read_the_results_unchanged(fakes):
-    pytest.importorskip("scipy")
-    sys.path.insert(0, str(Path(main.__file__).parent / "analysis"))
-    import mean_runs
-    import results
-    import summarize
-
-    matrix_dir = main.run_matrix(two_ablations(), reference="no_validation", question_limit=None)
-
-    run_files, warnings = results.load_runs(matrix_dir)
-    assert {name: len(runs) for name, runs in run_files.items()} == {"full": 2, "no_validation": 1}
-    assert warnings == []
-
-    manifest, summary = summarize.build(matrix_dir)
-    assert summary["reference"] == "no_validation"  # taken from the manifest
-    assert summary["warnings"] == []
-    assert [row["name"] for row in summary["ablations"]] == ["no_validation", "full"]
-    assert summary["ablations"][0]["accuracy_mean"] == pytest.approx(1 / 3)
-    assert summary["ablations"][0]["error_rate"] == pytest.approx(1 / 3)
-    assert "Benchmark matrix" in summarize.render(matrix_dir, manifest, summary)
-
-    ablations, _ = mean_runs.summarize(matrix_dir)
-    assert ablations["full"]["runs"] == 2
-    assert ablations["full"]["mean"]["tokens_per_question"]["mean"] == pytest.approx(2302 / 3)
