@@ -3,7 +3,7 @@
 
 The vectors come from BAAI/bge-small-en-v1.5 on this computer's Ollama, the model of the team's
 service: the same 384 numbers per text (VECTOR_SIZE in src/caching/cache.py), so questions are as
-similar as there, and similarity_threshold in config.toml reuses the same templates.
+similar as there, and qdrant_threshold in config.toml reuses the same templates.
 """
 
 import os

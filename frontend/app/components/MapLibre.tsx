@@ -5,6 +5,7 @@ import {
 	AttributionControl,
 	FullscreenControl,
 	GeoJSONSource,
+	LngLatBounds,
 	Map,
 	Marker,
 	NavigationControl,
@@ -264,7 +265,7 @@ function vesselPopup(vessel: AISVessel): string {
 		rows.push(`<dt>${escapeHTML(key)}</dt><dd>${escapeHTML(String(value))}</dd>`);
 	}
 
-	const title = attributes.Name ?? attributes.name ?? vessel.name ?? "Unnamed vessel";
+	const title = attributes.Name ?? attributes.name ?? vessel.name ?? "Returned vessel position";
 	return `<div style="color: #111827; font-family: sans-serif; font-size: 13px; line-height: 1.5; max-height: 280px; overflow-y: auto;"><strong>${escapeHTML(String(title))}</strong><dl style="display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 8px 0 0;">${rows.join("")}</dl></div>`;
 }
 
@@ -275,9 +276,29 @@ function vesselPopup(vessel: AISVessel): string {
 type ActivePopup = { popup: Popup; groupKey: string; kind: "list" | "detail" };
 type ActiveRef = { current: ActivePopup | null };
 
-/** Identifies a group of ships, independent of order. A lone ship is its own group. */
+// Identify returned rows, not vessels: a row may omit MMSI, and one vessel may
+// have several reports. Weak keys remain stable across map redraws without
+// retaining rows after their query result is no longer used.
+const positionIds = new WeakMap<AISVessel, number>();
+let nextPositionId = 0;
+
+function positionId(vessel: AISVessel) {
+	let id = positionIds.get(vessel);
+	if (id === undefined) {
+		id = nextPositionId++;
+		positionIds.set(vessel, id);
+	}
+	return id;
+}
+
+/** Identifies a group of returned positions, independent of order. */
 function groupKey(members: AISVessel[]) {
-	return members.map((v) => v.mmsi).sort().join("|");
+	return members.map(positionId).sort((a, b) => a - b).join("|");
+}
+
+function positionLabel(vessel: AISVessel) {
+	const identity = vessel.name ?? (vessel.mmsi !== "Unknown" ? `MMSI ${vessel.mmsi}` : "Returned position");
+	return `${identity} at ${vessel.latitude}°, ${vessel.longitude}°`;
 }
 
 function closeActive(active: ActiveRef) {
@@ -327,13 +348,13 @@ function showVesselPicker(
 	root.style.cssText = "max-height:240px;overflow-y:auto;color:#111827;font:13px sans-serif";
 
 	const title = document.createElement("div");
-	title.textContent = `${members.length} vessels here`;
+	title.textContent = `${members.length} returned positions here`;
 	title.style.cssText = "font-weight:600;margin-bottom:6px";
 	root.appendChild(title);
 
 	for (const vessel of members) {
 		const button = document.createElement("button");
-		button.textContent = `${vessel.name ?? "Unnamed vessel"} (${vessel.mmsi})`;
+		button.textContent = positionLabel(vessel);
 		button.style.cssText =
 			"display:block;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:0;border-radius:6px;background:#eef6f5;cursor:pointer";
 		// Opening a ship's details replaces this list; it stays tied to this bubble
@@ -374,14 +395,19 @@ function clusterVessels(map: Map, vessels: AISVessel[]): AISVessel[][] {
 }
 
 function singleMarkerElement() {
-	const el = document.createElement("div");
+	const el = document.createElement("button");
+	el.type = "button";
+	el.setAttribute("aria-label", "Inspect returned vessel position");
 	el.style.cssText = `width:20px;height:20px;border-radius:50%;background:${TEAL};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer`;
 	return el;
 }
 
 function clusterMarkerElement(count: number) {
 	const size = count < 5 ? 30 : count < 20 ? 38 : 46;
-	const el = document.createElement("div");
+	const el = document.createElement("button");
+	el.type = "button";
+	el.setAttribute("aria-label", `Inspect ${count} returned vessel positions`);
+	el.title = `Show ${count} returned positions`;
 	el.textContent = String(count);
 	el.style.cssText = `width:${size}px;height:${size}px;border-radius:50%;background:${TEAL};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:${DARK};font:600 14px sans-serif;display:flex;align-items:center;justify-content:center;cursor:pointer`;
 	return el;
@@ -412,6 +438,8 @@ function drawVessels(
 		if (group.length === 1) {
 			const vessel = group[0];
 			const el = singleMarkerElement();
+			el.setAttribute("aria-label", `Inspect ${positionLabel(vessel)}`);
+			el.title = positionLabel(vessel);
 			el.onclick = (event) => {
 				event.stopPropagation();
 				// This ship's box is already open: leave it alone
@@ -466,6 +494,7 @@ export default function MapLibre({ vessels = [], route = [] }: MapLibreProps) {
 	const routeRef = useRef(route);
 	const redrawRef = useRef<() => void>(() => {});
 	const activePopupRef = useRef<ActivePopup | null>(null);
+	const fitResultsRef = useRef<() => void>(() => {});
 
 	useEffect(() => {
 		vesselsRef.current = vessels;
@@ -484,6 +513,9 @@ export default function MapLibre({ vessels = [], route = [] }: MapLibreProps) {
 		});
 
 		mapRef.current = map;
+		// Opening history animates this container without resizing the window.
+		const resizeObserver = new ResizeObserver(() => map.resize());
+		resizeObserver.observe(mapContainer.current);
 		map.addControl(new NavigationControl(), "top-right");
 		map.addControl(new FullscreenControl(), "top-right");
 		map.addControl(
@@ -504,10 +536,18 @@ export default function MapLibre({ vessels = [], route = [] }: MapLibreProps) {
 			displayRoute(map, routeRef.current);
 		};
 		redrawRef.current = redraw;
+		const fitResults = () => {
+			const bounds = new LngLatBounds();
+			for (const vessel of vesselsRef.current) bounds.extend([vessel.longitude, vessel.latitude]);
+			for (const point of routeRef.current) bounds.extend(point);
+			if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 60, maxZoom: 6.5, duration: 0 });
+		};
+		fitResultsRef.current = fitResults;
 
 		map.on("load", () => {
 			mapReadyRef.current = true;
 			redraw();
+			fitResults();
 		});
 		// Regroup the bubbles whenever the user zooms or pans
 		map.on("moveend", () => {
@@ -515,6 +555,7 @@ export default function MapLibre({ vessels = [], route = [] }: MapLibreProps) {
 		});
 
 		return () => {
+			resizeObserver.disconnect();
 			mapReadyRef.current = false;
 			closeActive(activePopupRef);
 			markersRef.current.forEach((marker) => marker.remove());
@@ -529,6 +570,7 @@ export default function MapLibre({ vessels = [], route = [] }: MapLibreProps) {
 		if (!mapReadyRef.current) return;
 		closeActive(activePopupRef);
 		redrawRef.current();
+		fitResultsRef.current();
 	}, [route, vessels]);
 
 	return <div ref={mapContainer} className="h-full min-h-[360px] w-full" />;

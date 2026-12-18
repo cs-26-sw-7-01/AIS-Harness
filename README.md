@@ -54,12 +54,11 @@ Without the team's database and servers, run it all in Kubernetes with [local da
 | `src/utils/answer.py` | The text answer, formatted from the rows |
 | `config.toml` | The settings that are not secret; `.env` holds the secrets |
 | `frontend/` | The web interface (Next.js) |
-| `benchmark/` | The benchmark (`main.py`), golden set, scoring, the run report (`report.py`) and `analysis/` |
+| `benchmark/` | The benchmark (`main.py`), golden sets, scoring and the run report (`report.py`) |
 | `tests/` | Unit and integration tests, and the Locust load test |
 | `Dockerfile`, `frontend/Dockerfile` | The container images |
 | `deploy/` | The Kubernetes setup (`cluster.py`, `k8s/`), local data and AIS ingestion (`local/`), and the QoS experiment (`qos/`) |
 | `dev.py` | Starts the backend and the frontend together |
-| `docs/` | How to add a pipeline setting |
 
 Each file is one topic and can be read from top to bottom.
 
@@ -80,7 +79,15 @@ comments on choosing an LLM and a model. Empty values count as not set.
 
 The database must already exist with its data; this code only reads it, over read-only
 connections. To run the database, Qdrant and the embedding service yourself, see
-[Local data](#local-data).
+[Local data](#local-data). Otherwise, ask the project maintainers for access; without it, the
+unit tests still run, but not the full app.
+
+- The server connects to Qdrant at startup, even with `cache = false`. For a small local
+  instance: `docker run -d --name ais-harness-qdrant -p 6333:6333 -p 6334:6334 -v
+  ais-harness-qdrant:/qdrant/storage qdrant/qdrant`, then `QDRANT_URL=http://localhost:6333`
+  and an empty `QDRANT_API_KEY`.
+- With `cache = true` (the default), Jev and the embedding service are needed too. `EMBED_URL`
+  must accept `{"texts": ["question"]}` and return a 384-dimensional embedding.
 
 ### LLM
 
@@ -121,9 +128,11 @@ curl -X POST localhost:8080/query -H 'Content-Type: application/json' \
 ```
 
 The response holds the matching vessel rows, a text answer and its origin:
-`{"vessels": [<rows>], "answer": "<text>", "origin": "cached" | "generated"}`. `cached` means a
-stored query template was selected, also when it could not be filled in and fresh SQL was
-generated as a fallback; `generated` means no stored template was selected. A failure is status
+`{"vessels": [<rows>], "answer": "<text>", "origin": "cached" | "generated" | "unanswerable"}`.
+`cached` means a stored query template was selected, also when it could not be filled in and
+fresh SQL was generated as a fallback; `generated` means no stored template was selected;
+`unanswerable` means the generated plan failed its consistency check, so nothing was run or
+stored. A failure is status
 500 with the failing stage in `detail`. The API description is at `/docs`. At startup the server
 creates the Qdrant collection if it is missing. Every log line carries a request id, which the
 frontend sends with its question, so a question can be followed from the browser into the server
@@ -211,10 +220,10 @@ the stage it ran in. The benchmark writes all of that into its result files.
 1. **Find similar templates.**
    - `embed_question`: the embedding service turns the question into a vector.
    - `qdrant_search`: Qdrant returns stored questions with a cosine similarity of at least
-     `similarity_threshold`, at most `candidate_limit` of them.
+     `qdrant_threshold`, at most `qdrant_candidate_limit` of them.
 2. **Choose a template.** `jev` decides whether one of the returned templates fits, or none.
    Jev is told to choose none when the requested result or filters differ, and sees the intent
-   and full template details. **Confidence gate:** a selection below `jev_min_confidence` is
+   and full template details. **Confidence gate:** a selection below `jev_confidence_requirement` is
    not reused; new SQL is generated instead.
 3. **Reuse it** (path `cache_reuse`, stages `template_resolve` and `db_query`). The
    template's parameters are filled in from the new question and the SQL runs. Reused
@@ -279,7 +288,7 @@ was taken from. Those are checked: the evidence must be in the question, a datab
 must be one of the candidates, a number must equal its evidence and keep the template's
 operator, and a date range must not end before it starts. The call has a 20-second timeout
 and a 16,000-byte input limit. If it fails, times out or says the template does not fit, a
-fresh template is generated (step 3). Database errors are returned as errors.
+fresh template is generated (step 4). Database errors are returned as errors.
 
 ### Dates and times
 
@@ -339,27 +348,11 @@ report data. The builder rejects report-only selected, filtered or ordered field
 `source = "vessels"`. Counting from `vessels` counts vessels; counting from `ais_all` counts
 reports. An empty selection returns all columns of the selected source.
 
-Stored plans without a `source` keep the previous `ais_all` behavior. New templates store
-their source and expose its row meaning to Jev, so vessel-level and report-level templates
-can be distinguished during reuse. Start benchmarks with an empty cache as usual. Review
-golden expectations for static lists/counts and multi-column static answers before comparing
-these results with earlier runs: this changes answer semantics, not just query speed.
-
 Names, call signs and IMO numbers need not be unique. For a static lookup, both generation
 modes are instructed to return every matching vessel without an inferred `LIMIT 1`; plan
 mode also disables its implicit identity-lookup limit for `vessels`. Explicit user-requested
 limits still apply. Equal requested values from separate vessels remain separate rows.
 Report-time lookup behavior is unchanged.
-
-Before tuning, all 44 static name lookups from the initial smoke replay were independently
-checked against `vessels` using the requested columns and a bound name filter. The golden
-answers for q034 (CHRISTINE), q054 and q092 (ROZTOCZE), and q071 (VENUS)
-now include every matching vessel. q071 intentionally includes two separate `null` rows:
-two different vessels have an unknown positioning device. Strict scoring preserves duplicate
-rows and compares row order. The sample 2 analysis also provides an unordered diagnostic.
-Requested type qualifiers still apply: q039 asks for the Passenger vessel LANGELAND and
-excludes the Cargo vessel of the same name. Both generation and cache-selection instructions
-require that qualifier to appear as a ship-type filter.
 
 ### Zones
 
@@ -383,7 +376,7 @@ switching modes.
 `src/validation/validation.py` checks new SQL: an LLM splits the question into structured parts,
 an LLM compares the SQL with the question (it may object, not rewrite), the SQL runs, and an LLM
 judges whether the rows answer the question (seeing at most 20,000 characters of rows). A failure
-goes back to step 3 with the errors, including the judge's reasoning, in the prompt. After 3
+goes back to step 4 with the errors, including the judge's reasoning, in the prompt. After 3
 retries it gives up and lists every error.
 
 ## Configuration
@@ -395,28 +388,27 @@ rejected when the config loads.
 |---|---|
 | `[server]` | `address`, used by `uv run server.py` |
 | `[pipeline]` | The pipeline as the server runs it; every key is required (below) |
-| `[benchmark]` | `ablations` to run, in order; optional `limit` (only the first N questions) and `reference` (default: the first ablation) |
+| `[benchmark]` | `ablations` to run, in order; optional `limit` (only the first N questions) and `reference`, recorded in the manifest (default: the first ablation) |
 | `[ablations.<name>]` | A benchmark variant: `[pipeline]` with only the listed keys changed (never another ablation), plus `repeats` (default 1) |
 
 | `[pipeline]` key | Meaning |
 |---|---|
 | `qdrant_collection` | The Qdrant collection with the templates |
-| `similarity_threshold` | Minimum similarity (0-1) for a stored question to reach Jev |
-| `candidate_limit` | Maximum number of templates sent to Jev (1-254) |
+| `qdrant_threshold` | Minimum similarity (0-1) for a stored question to reach Jev |
+| `qdrant_candidate_limit` | Maximum number of templates sent to Jev (1-254) |
 | `jev_timeout_secs` | Timeout of the Jev call |
-| `jev_min_confidence` | Jev picks below this (0-1) are not reused; 0 reuses them all |
+| `jev_confidence_requirement` | Jev picks below this (0-1) are not reused; 0 reuses them all |
 | `validate` | Validate new SQL with the LLM |
 | `sql_generation` | `"plan"` or `"direct"` |
 | `cache` | Look up and store templates through Qdrant and Jev; `false` is the no-cache baseline |
 
-To add a setting, see [docs/adding-a-flag.md](docs/adding-a-flag.md).
 
 ## Testing and evaluation
 
 ### Tests
 
 ```
-uv run pytest -m "not integration"    # unit and analysis tests: fast, no network
+uv run pytest -m "not integration"    # unit tests: fast, no network
 uv run pytest tests/integration       # the real database, Qdrant, LLM and Jev: needs .env, costs a little
 ```
 
@@ -527,17 +519,14 @@ this computer, so more copies show how far one machine goes, not what more hardw
 ### Benchmark
 
 The benchmark runs the golden set (`golden_sample.json`, 110 questions with their expected
-rows and answer origins) through the pipeline for one or more ablations. It has two
-steps: `benchmark/main.py` runs the pipeline and writes result files, and the scripts in
-`benchmark/analysis/` read those files and do all the statistics and charts.
+rows and answer origins) through the pipeline for one or more ablations and writes the
+results to files (see [Results](#results)).
 
 ```
-uv run -m benchmark.main                         # 1. run what [benchmark] in config.toml says
-uv run benchmark/analysis/summarize.py <time>    # 2. compare the ablations: summary.txt
+uv run -m benchmark.main      # run what [benchmark] in config.toml says
 ```
 
-`<time>` is the results directory the benchmark prints when it finishes
-(`benchmark/results/<time>`). The full path works too.
+It prints the results directory (`benchmark/results/<time>`) when it finishes.
 
 **Warning:** the benchmark deletes and recreates the Qdrant collection named in
 `qdrant_collection` before every run, so that runs cannot reuse each other's templates.
@@ -546,58 +535,33 @@ and Jev APIs for every question; use `limit` for a cheap first try.
 
 #### Run the cache tuning screen
 
-The current [config.toml](config.toml) selects all 36 combinations of similarity thresholds
-`0.50`, `0.65`, `0.80`; Jev confidence cutoffs `0.00`, `0.50`, `0.70`, `0.85`; and candidate
-limits `10`, `25`, `254`. Each has `repeats = 2`: **72 complete replays, 7,920 question
-executions** with the 110-question set. Start them all with one command:
+[config.toml](config.toml) defines all 36 combinations of similarity thresholds `0.50`,
+`0.65`, `0.80`; Jev confidence cutoffs `0.00`, `0.50`, `0.70`, `0.85`; and candidate limits
+`10`, `25`, `254` as the ablations `tune_s<s>_c<c>_k<k>`, each with `repeats = 2`. To run the
+screen, list them under `[benchmark].ablations` and start it with:
 
 ```sh
 uv run -m benchmark.main
 ```
 
-The runner executes them sequentially in two rotating rounds and writes one results directory.
-Each replay starts with an empty `sql_queries_benchmark_tuning` collection. The server's
-`sql_queries` collection is not reset by these tuning ablations. Do not run two tuning
-invocations at the same time: they share the tuning collection.
+That is **72 complete replays, 7,920 question executions** with the 110-question set. The
+runner executes them sequentially in two rotating rounds and writes one results directory.
+Each replay starts with an empty `sql_queries_benchmark_tuning` collection; the server's
+`sql_queries` collection is not reset. Do not run two tuning invocations at the same time:
+they share the tuning collection.
 
-All tuning ablations explicitly use plan generation, validation on and cache enabled. Jev
-already receives full template details. Origin scoring is off: changing reuse decisions is
-expected during tuning, so accuracy is judged by the returned data rather than agreement
-with historical cached/generated origins. Confidence `0.00` accepts any selected template,
-but Jev may still choose `none`. The reference `tune_s065_c085_k10` uses the original
-0.65 / 0.85 / 10 cache settings; it is a cached reference, not the uncached baseline.
+All tuning ablations use plan generation, validation off and cache enabled. Origin scoring is
+off: changing reuse decisions is expected during tuning, so accuracy is judged by the returned
+data alone. Confidence `0.00` accepts any selected template, but Jev may still choose `none`.
 
-Static unknown values follow the `vessels` view's normalization to `NULL`. In particular,
-q070 (ABBY's positioning device) expects `null`: all 6,543 raw reports contain the missing
-value marker `Undefined`, which the view excludes. This expectation was checked against
-the raw reports and view definition before the tuning screen; the previous run's files
-retain their original scoring and golden-set hash.
-
-Model selection still comes from `.env` or process environment overrides. Before starting,
-set `LLM_PROVIDER`, `LLM_API_KEY` and the exact `LLM_MODEL` for the Sonnet version you intend
-to test. Keep that model, the Jev version (`JEV_MODEL`), embedding service and database
-snapshot fixed throughout the screen. The tuning grid does not switch models.
-
-For a cheap live smoke test, temporarily select only `tune_s065_c085_k10` in
-`[benchmark].ablations`, set `limit = 3`, and set that ablation's `repeats = 1`. Restore
-the full list, `limit = 110`, and `repeats = 2` before the full screen. Even the smoke test
-calls the configured services and resets the tuning collection.
-
-After the run, use the directory printed by the runner:
-
-```sh
-uv run benchmark/analysis/summarize.py <time>
-uv run benchmark/analysis/mean_runs.py <time>
-```
-
-Two repeats per configuration are an exploratory screen. Compare token usage alongside
-answer accuracy and incorrect cache reuse, then repeat the strongest settings before
-selecting a default. Earlier system ablations remain defined in `config.toml`; select their
-names under `[benchmark].ablations` and change `reference` to run those instead.
+Model selection comes from `.env`. Keep the LLM model, the Jev version (`JEV_MODEL`), the
+embedding service and the database snapshot fixed throughout the screen. For a cheap smoke
+test, select one tuning ablation, set `limit = 3` and its `repeats = 1`; even that calls the
+paid services and resets the tuning collection.
 
 #### Second shuffled golden set
 
-[benchmark/golden_sample_2_shuffled.json](benchmark/golden_sample_2_shuffled.json) contains
+[benchmark/golden_sample_2.json](benchmark/golden_sample_2.json) contains
 100 newly authored questions in a mixed order (shuffle seed `20261201`), rather than a
 permutation of the original set. Expected answers were authored using independent read-only
 SQL and frozen in the JSON file. They are never given to the question-answering models.
@@ -618,10 +582,10 @@ from benchmark.main import run_matrix
 from src.core.config import Ablation, load_config
 
 load_dotenv(".env")
-scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2_shuffled.json").resolve()
+scoring.GOLDEN_FILE = Path("benchmark/golden_sample_2.json").resolve()
 pipeline = replace(
     load_config().pipeline, validate=False, sql_generation="plan", cache=True,
-    similarity_threshold=0.65, jev_min_confidence=0.85, candidate_limit=10,
+    qdrant_threshold=0.65, jev_confidence_requirement=0.85, qdrant_candidate_limit=10,
     qdrant_collection="sql_queries_benchmark_golden2",
 )
 run_matrix(
@@ -670,52 +634,11 @@ Everything goes to `benchmark/results/<YYYY-MM-DD_HH-MM-SS>/`:
 Rows are stored as returned up to 1,000 rows. Above that, only the distinct rows with their
 counts and a SHA-256 of the full result are kept, and scoring compares through the hash.
 
-#### Analysis
-
-The scripts only read the results, so you can run them as often as you like, also on old
-results. They take the results directory as a command-line argument.
-
-```
-uv run benchmark/analysis/summarize.py <time>                      # compare the ablations
-uv run benchmark/analysis/summarize.py <time> --reference no_validation
-uv run benchmark/analysis/mean_runs.py <time>                      # mean/std over each ablation's runs
-uv run benchmark/analysis/plot_run.py <time>/<ablation>/run-01     # charts for one run
-```
-
-**`summarize.py`** writes `summary.txt` and `summary.json`. Per ablation it shows:
-
-| Column | Meaning |
-|---|---|
-| `accuracy` | Mean share of passed questions over the runs |
-| `95% CI` | Student's t interval over the per-run accuracies (needs at least 2 runs) |
-| `vs <reference>` | Accuracy difference from the reference in percentage points |
-| `95% CI` and `p` (after `vs <reference>`) | Interval and two-sided p-value from a paired bootstrap over questions on each question's pass rate (10,000 resamples, fixed seed, so it is repeatable) |
-| `errors` | Share of questions where the pipeline returned an error |
-| `reuse` | Share of questions answered from a stored template |
-| `mean ms`, `median ms` | Latency per question |
-| `LLM calls/q`, `Jev calls/q` | Calls per question |
-
-Below that, it shows accuracy per question category: static or time-dependent, how the
-vessel is identified (MMSI, IMO, call sign, name, zone), and what data is asked for. The
-categories are worked out from the question text and expected columns, so the golden set
-needs no labels. Warnings at the end flag incomplete runs, missing runs and runs made with a
-different golden set.
-
-**`mean_runs.py`** gives, for every ablation, the mean, standard deviation, minimum and
-maximum over its runs, and writes `runs_mean.txt` and `runs_mean.json`.
-
-**`plot_run.py`** writes `stats.txt` and charts of where the time went and how reported token
-usage changes across questions in one run, next to its run file. The
-`token_usage_per_question.png` chart includes LLM and Jev input/output counts and a linear
-trend. Questions without complete token counts are omitted from the trend, and the chart notes
-its coverage. Since questions are a fixed benchmark snapshot in run order, the trend is
-descriptive and should not be read as generalization beyond that sample.
-
 ## Dependencies
 
 `pyproject.toml` declares them and `uv.lock` pins them; commit both. `uv add <package>` and
 `uv remove <package>` update both, and `uv lock --upgrade` moves the pins. `uv sync` also
-installs the `dev` and `analysis` groups; `uv sync --no-default-groups` installs only what the
+installs the `dev` and `qos` groups; `uv sync --no-default-groups` installs only what the
 server needs. The frontend's packages are managed with npm (`frontend/package.json`).
 
 | Package | Why |
@@ -727,4 +650,4 @@ server needs. The frontend's packages are managed with npm (`frontend/package.js
 | `sqlglot` | Parses direct-mode SQL for the read-only check |
 | `python-dotenv` | Reads `.env` |
 | `pytest`, `locust`, `watchfiles` (dev) | Tests, the load test, and backend reloads in `dev.py` |
-| `matplotlib`, `numpy`, `scipy` (analysis) | The benchmark's statistics and charts |
+| `matplotlib` (qos) | The charts of the QoS experiments in `deploy/qos/` |

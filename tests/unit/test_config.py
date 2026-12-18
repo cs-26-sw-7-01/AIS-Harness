@@ -10,10 +10,10 @@ address = "0.0.0.0:8080"
 
 [pipeline]
 qdrant_collection = "test"
-similarity_threshold = 0.65
-candidate_limit = 10
+qdrant_threshold = 0.65
+qdrant_candidate_limit = 10
 jev_timeout_secs = 30
-jev_min_confidence = 0.85
+jev_confidence_requirement = 0.85
 validate = true
 sql_generation = "plan"
 cache = true
@@ -34,36 +34,36 @@ def test_the_real_config_file_loads_with_the_server_defaults():
     pipeline = config.pipeline
 
     assert (pipeline.qdrant_collection, pipeline.sql_generation) == ("sql_queries", "plan")
-    assert pipeline.jev_min_confidence == 0.85
+    # The configuration the paper recommends: s = 0.65, c = 0.70, k = 25, no validation.
+    assert pipeline.qdrant_threshold == 0.65
+    assert pipeline.jev_confidence_requirement == 0.70
+    assert pipeline.qdrant_candidate_limit == 25
+    assert pipeline.validate is False
     assert pipeline.cache is True
     assert config.ablations["baseline"].pipeline.cache is False
 
 
-def test_the_selected_tuning_grid_covers_every_combination_twice():
+def test_the_tuning_grid_defines_every_combination_twice():
     config = load_config()
-    selected = [config.ablations[name] for name in config.benchmark.ablations]
+    tuning = [ablation for name, ablation in config.ablations.items() if name.startswith("tune_")]
 
-    assert len(selected) == 36
-    assert all(name.startswith("tune_") for name in config.benchmark.ablations)
-    assert sum(ablation.repeats for ablation in selected) == 72
-    assert all(ablation.repeats == 2 for ablation in selected)
+    assert len(tuning) == 36
+    assert sum(ablation.repeats for ablation in tuning) == 72
+    assert all(ablation.repeats == 2 for ablation in tuning)
     combinations = {
-        (ablation.pipeline.similarity_threshold, ablation.pipeline.jev_min_confidence,
-         ablation.pipeline.candidate_limit)
-        for ablation in selected
+        (ablation.pipeline.qdrant_threshold, ablation.pipeline.jev_confidence_requirement,
+         ablation.pipeline.qdrant_candidate_limit)
+        for ablation in tuning
     }
     assert combinations == set(product([0.50, 0.65, 0.80], [0.00, 0.50, 0.70, 0.85], [10, 25, 254]))
-    for ablation in selected:
+    for ablation in tuning:
         assert ablation.pipeline.qdrant_collection == "sql_queries_benchmark_tuning"
         assert ablation.pipeline.qdrant_collection != config.pipeline.qdrant_collection
         assert ablation.pipeline.sql_generation == "plan"
-        assert ablation.pipeline.validate is True
+        assert ablation.pipeline.validate is False
         assert ablation.pipeline.cache is True
         assert ablation.origin is False
     assert config.benchmark.limit == 110
-    assert config.benchmark.reference == "tune_s065_c085_k10"
-    reference = config.ablations[config.benchmark.reference].pipeline
-    assert (reference.similarity_threshold, reference.jev_min_confidence, reference.candidate_limit) == (0.65, 0.85, 10)
 
 
 def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
@@ -75,7 +75,7 @@ def test_an_ablation_is_the_pipeline_with_only_its_own_keys_changed():
     assert full.origin is False
     assert no_validation.pipeline.validate is False
     assert no_validation.pipeline.cache is True
-    assert no_validation.pipeline.candidate_limit == 10
+    assert no_validation.pipeline.qdrant_candidate_limit == 10
     assert no_validation.repeats == 3
 
 
@@ -95,9 +95,9 @@ def test_origin_scoring_can_be_enabled_for_an_ablation():
 
 
 @pytest.mark.parametrize("old, new", [
-    ("similarity_threshold = 0.65", "similarity_threshold = 1.5"),   # out of range
-    ("candidate_limit = 10", "candidate_limit = 0"),                 # out of range
-    ("jev_min_confidence = 0.85", "jev_min_confidence = 1.1"),       # out of range
+    ("qdrant_threshold = 0.65", "qdrant_threshold = 1.5"),   # out of range
+    ("qdrant_candidate_limit = 10", "qdrant_candidate_limit = 0"),                 # out of range
+    ("jev_confidence_requirement = 0.85", "jev_confidence_requirement = 1.1"),       # out of range
     ('sql_generation = "plan"', 'sql_generation = "magic"'),
     ("cache = true", ""),                                           # missing key
     ("validate = true\n", ""),                                       # missing key
@@ -119,7 +119,7 @@ def test_a_bad_config_is_rejected(old, new):
 
 def test_removed_jev_template_detail_config_is_rejected():
     with pytest.raises(ValueError):
-        parse_config(BASE.replace("candidate_limit = 10", 'candidate_limit = 10\njev_template_detail = "full"'))
+        parse_config(BASE.replace("qdrant_candidate_limit = 10", 'qdrant_candidate_limit = 10\njev_template_detail = "full"'))
 
 
 def test_an_ablation_name_must_be_usable_as_a_directory_name():

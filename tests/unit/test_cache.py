@@ -53,14 +53,14 @@ def test_cached_templates_are_deduplicated_and_only_usable_templates_are_returne
     templates = cache.find_cached_templates(report.question, [0.1], CONFIG, report)
 
     assert templates == {"template_0": FakePlan(**MMSI), "template_4": FakePlan(**CARGO)}
-    assert (report.qdrant_candidates, report.qdrant_hit, report.top_similarity) == (5, True, 0.9)
+    assert (report.qdrant_candidates, report.qdrant_hit, report.qdrant_top_similarity) == (5, True, 0.9)
 
 
 def test_no_templates_are_returned_when_qdrant_finds_nothing_or_templates_are_unusable(monkeypatch):
     fake_qdrant(monkeypatch, [])
     report = QueryReport(question="q")
     assert cache.find_cached_templates("q", [0.1], CONFIG, report) == {}
-    assert (report.qdrant_hit, report.top_similarity) == (False, None)
+    assert (report.qdrant_hit, report.qdrant_top_similarity) == (False, None)
 
     fake_qdrant(monkeypatch, [{"intent": " "}])
     report = QueryReport(question="q")

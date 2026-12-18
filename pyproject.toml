@@ -16,11 +16,9 @@ dependencies = [
 ]
 
 [dependency-groups]
-# Only benchmark/analysis/ and its tests use these; the server does not.
-analysis = [
-    "matplotlib>=3.11.2",  # charts
-    "numpy>=2.4.6",        # statistics
-    "scipy>=1.17.1",       # statistics
+# Only the QoS experiments in deploy/qos/ use this (their charts); the server does not.
+qos = [
+    "matplotlib>=3.11.2",
 ]
 dev = [
     "locust>=2.47.0",  # load tests in tests/load_testing/
@@ -30,4 +28,4 @@ dev = [
 
 [tool.uv]
 # `uv sync` and `uv run` install both groups. `uv sync --no-default-groups` installs only what the server needs.
-default-groups = ["dev", "analysis"]
+default-groups = ["dev", "qos"]

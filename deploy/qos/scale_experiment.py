@@ -190,7 +190,7 @@ def pipeline_settings(ablation: str) -> dict:
 
 def question_count() -> int:
     return sum(len(json.loads((ROOT / "benchmark" / name).read_text()))
-               for name in ("golden_sample.json", "golden_sample_2_shuffled.json"))
+               for name in ("golden_sample.json", "golden_sample_2.json"))
 
 
 def git_commit() -> str:
@@ -207,7 +207,7 @@ def write_manifest(out: Path, manifest: dict) -> None:
 def warm_cache(log: Path) -> None:
     """One user asks every question once, without pauses, so the load starts with a full cache."""
     questions = [(f"{name}-{entry['id']}", entry["question"]) for name, file in
-                 (("A", "golden_sample.json"), ("B", "golden_sample_2_shuffled.json"))
+                 (("A", "golden_sample.json"), ("B", "golden_sample_2.json"))
                  for entry in json.loads((ROOT / "benchmark" / file).read_text())]
     print(f"  warming the cache: {len(questions)} questions, one at a time ...", flush=True)
     with httpx.Client(timeout=180) as client, open(log, "w", encoding="utf-8") as file:

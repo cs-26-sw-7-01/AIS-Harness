@@ -19,7 +19,7 @@ from pathlib import Path
 from locust import HttpUser, LoadTestShape, between, events, task
 
 ROOT = Path(__file__).resolve().parents[2]
-GOLDEN_SETS = {"A": ROOT / "benchmark" / "golden_sample.json", "B": ROOT / "benchmark" / "golden_sample_2_shuffled.json"}
+GOLDEN_SETS = {"A": ROOT / "benchmark" / "golden_sample.json", "B": ROOT / "benchmark" / "golden_sample_2.json"}
 QUESTIONS = [(f"{name}-{entry['id']}", entry["question"])
              for name, path in GOLDEN_SETS.items() for entry in json.loads(path.read_text(encoding="utf-8"))]
 

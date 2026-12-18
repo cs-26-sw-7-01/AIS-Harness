@@ -57,7 +57,7 @@ http = httpx.Client()
 class JevSelection:
     # The id of the template Jev picked, or None when it picked "none".
     choice: str | None
-    # How sure Jev is of its answer (0-1). The pipeline compares it with `jev_min_confidence`.
+    # How sure Jev is of its answer (0-1). The pipeline compares it with `jev_confidence_requirement`.
     confidence: float
     # The probability Jev gave to the choice it made (0-1).
     choice_probability: float
@@ -66,15 +66,15 @@ class JevSelection:
     output_tokens: int | None = None
 
 
-def select_candidate(question: str, candidates: dict[str, str], timeout_secs: int) -> JevSelection:
+def select_candidate(question: str, descriptions: dict[str, str], timeout_secs: int) -> JevSelection:
     """Asks Jev which template fits the question.
 
-    `candidates` maps each template id to a description of that template.
+    `descriptions` maps each template id to a description of that template.
     """
     api_key = os.getenv("TYPESAFE_API_KEY")
     if not api_key:
         raise ValueError("TYPESAFE_API_KEY must be set to call Jev")
-    check_candidates(candidates)
+    check_descriptions(descriptions)
 
     payload = {
         "model": os.getenv("JEV_MODEL") or DEFAULT_MODEL,
@@ -83,7 +83,7 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
             QUESTION_ID: {
                 "type": "choice",
                 "instructions": INSTRUCTIONS,
-                "criteria": {**candidates, NONE_OPTION: NONE_DESCRIPTION},
+                "criteria": {**descriptions, NONE_OPTION: NONE_DESCRIPTION},
             }
         },
     }
@@ -103,7 +103,7 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
     if answer.get("type") != "choice":
         raise RuntimeError(f"TypeSafe returned answer type '{answer.get('type')}', expected 'choice'")
 
-    selection = check_selection(answer["choice"], answer["confidence"], answer["probabilities"], candidates)
+    selection = check_selection(answer["choice"], answer["confidence"], answer["probabilities"], descriptions)
     usage = body.get("usage") or {}
     selection.model = body.get("model")
     selection.input_tokens = usage.get("input_tokens")
@@ -111,26 +111,26 @@ def select_candidate(question: str, candidates: dict[str, str], timeout_secs: in
     return selection
 
 
-def check_candidates(candidates: dict[str, str]) -> None:
-    """Checks the validity of the candidate list and max candidates is not over JEV limit."""
-    if not candidates:
+def check_descriptions(descriptions: dict[str, str]) -> None:
+    """Checks that there is at least one description, no more than Jev accepts, and that none is empty."""
+    if not descriptions:
         raise ValueError("At least one query template candidate is required")
-    if len(candidates) > MAX_CANDIDATES:
+    if len(descriptions) > MAX_CANDIDATES:
         raise ValueError(f"At most {MAX_CANDIDATES} query template candidates can be sent to Jev")
-    for candidate_id, description in candidates.items():
-        if not candidate_id.strip() or candidate_id == NONE_OPTION:
-            raise ValueError("Candidate IDs must be non-empty and cannot be 'none'")
+    for template_id, description in descriptions.items():
+        if not template_id.strip() or template_id == NONE_OPTION:
+            raise ValueError("Template IDs must be non-empty and cannot be 'none'")
         if not description.strip():
-            raise ValueError(f"Candidate '{candidate_id}' must include a description")
+            raise ValueError(f"Template '{template_id}' must include a description")
 
 
 def check_selection(
-    choice: str, confidence: float, probabilities: dict[str, float], candidates: dict[str, str]
+    choice: str, confidence: float, probabilities: dict[str, float], descriptions: dict[str, str]
 ) -> JevSelection:
     """Checks Jev's answer, so that a malformed one is an error instead of a wrong reuse."""
     if not is_probability(confidence):
         raise RuntimeError("TypeSafe returned confidence outside the range 0 to 1")
-    if choice != NONE_OPTION and choice not in candidates:
+    if choice != NONE_OPTION and choice not in descriptions:
         raise RuntimeError(f"TypeSafe returned unknown query template candidate '{choice}'")
     if choice not in probabilities:
         raise RuntimeError(f"TypeSafe did not return a probability for choice '{choice}'")
