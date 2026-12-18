@@ -13,15 +13,17 @@ qdrant_collection = "sql_queries"
 # This is a coarse first filter; Jev makes the actual reuse decision.
 qdrant_threshold = 0.65
 # Maximum number of stored templates sent to Jev (1-254).
-qdrant_candidate_limit = 10
+qdrant_candidate_limit = 25
 jev_timeout_secs = 30
 # Jev selections below this confidence (0-1) are not reused; new SQL is generated instead.
 # 0 reuses every selection.
 # Full template details expose fixed filters; confidence gating rejects uncertain matches.
-# The 2026-11-18 benchmark reused 48 templates with no wrong cache answers at 0.85.
-jev_confidence_requirement = 0.85
+# s = 0.65, c = 0.70 and k = 25 were chosen in the tuning screen (the paper's hyperparameter
+# analysis): 100% accuracy in its two replays, with more reuse than c = 0.85.
+jev_confidence_requirement = 0.70
 # Run LLM validation on newly generated SQL. Reused templates are never re-validated.
-validate = true
+# Off: in the benchmark it roughly doubled the LLM tokens per new plan without raising accuracy.
+validate = false
 # How new SQL is written. Everything else (parameter resolution, validation, caching) is shared.
 #   "plan"   - the LLM writes a query plan that is built into SQL from building blocks
 #   "direct" - the LLM writes the SQL itself, with {{placeholders}} for parameters
