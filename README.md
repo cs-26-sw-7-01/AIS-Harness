@@ -11,11 +11,30 @@ of questions and compares variants of the pipeline ("ablations") with statistics
 
 Each file is one topic and can be read from top to bottom.
 
-## Install
+## Set up to run locally
 
-The project uses [uv](https://docs.astral.sh/uv/), which installs the right Python version and
-the exact package versions in `uv.lock` for you. Install uv once, using the command for your
-system ([other ways](https://docs.astral.sh/uv/getting-started/installation/)):
+The backend and web interface run on your computer, but the project is not fully
+self-contained. It needs an existing PostgreSQL/PostGIS database with the AIS schema and data.
+This repository does not include database creation, migration, or data-loading scripts.
+
+### Requirements
+
+- Git
+- [uv](https://docs.astral.sh/uv/)
+- [Node.js](https://nodejs.org/) 20.9 or newer (includes npm), for the web interface
+- Access to a PostgreSQL/PostGIS database containing `public.ais_all`, `public.vessels`, and
+  `public.zone`, with the AIS data loaded. The application uses read-only database connections.
+- A Qdrant instance. The server connects to Qdrant at startup, even if template caching is off.
+- An LLM provider. With the default `cache = true` setting, you also need a TypeSafe Jev API
+  key and an embedding-service endpoint.
+
+The database, its credentials, and the embedding service are not provisioned by this repository.
+Ask the project maintainers for access details. If you do not have the database and service
+access, you can still run the unit tests, but not the complete application.
+
+### 1. Install uv
+
+Install uv using the command for your system ([other installation methods](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -25,36 +44,59 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Then, in the repository root:
+### 2. Clone and install dependencies
 
+```sh
+git clone https://github.com/cs-26-sw-7-01/AIS-Harness.git
+cd AIS-Harness
+uv sync
 ```
-uv sync                     # installs Python (the version in .python-version) and the dependencies into .venv/
-cp .env.example .env        # then fill it in
+
+`uv sync` installs the Python version from `.python-version` and the pinned dependencies in
+`uv.lock` into `.venv/`.
+
+### 3. Create and configure `.env`
+
+Create a local `.env` from the example. In PowerShell, use:
+
+```powershell
+Copy-Item .env.example .env
 ```
 
-The web interface also needs [Node.js](https://nodejs.org) 20.9 or newer. `uv run dev.py`
-installs its npm packages, see [Run the app](#run-the-app).
+On macOS/Linux:
 
-Run the commands in this README from the repository root, through `uv run`. It uses `.venv/`
-without activating it, and first brings it up to date with `uv.lock`, so nothing needs
-reinstalling after a pull that changed the dependencies. To type `python` or `pytest` directly
-instead, activate `.venv/` like any virtual environment (`source .venv/bin/activate`, or
-`.venv\Scripts\Activate.ps1` on Windows).
+```sh
+cp .env.example .env
+```
 
-`.env` holds the secrets and per-machine settings, and is never committed:
+Edit `.env` and provide the settings below:
 
-- the database (`DB_*`), reached over Tailscale
-- the LLM (`LLM_PROVIDER`, `LLM_API_KEY`, optionally `LLM_MODEL`)
-- Jev (`TYPESAFE_API_KEY`, optionally `JEV_MODEL`)
-- Qdrant (`QDRANT_URL`, `QDRANT_API_KEY`)
-- the embedding service (`EMBED_URL`)
+1. `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` for the database. If the
+   database is available only through Tailscale, connect to that network first.
+2. `QDRANT_URL` and `QDRANT_API_KEY`. For a small local development instance, you can run
+   Qdrant with Docker:
 
-The comments in `.env.example` explain how to pick a provider and model. Settings that are
-not secret live in `config.toml`, see [Configuration](#configuration).
+   ```sh
+   docker run -d --name ais-harness-qdrant -p 6333:6333 -p 6334:6334 -v ais-harness-qdrant:/qdrant/storage qdrant/qdrant
+   ```
 
-The database must already exist with its data. This code only reads from it, over read-only
-connections. `database/migrations/` is kept as a reference for how the tables and the
-`vessels` view were made; nothing here runs it.
+   In `.env`, set `QDRANT_URL=http://localhost:6333` and leave `QDRANT_API_KEY` empty.
+   If you already have Qdrant, use its URL and key instead.
+3. `LLM_PROVIDER` and the matching `LLM_API_KEY` (and optionally `LLM_MODEL`). Keep only one
+   provider configuration active in `.env`. For a local Ollama model, install and start Ollama,
+   then pull the model named in `LLM_MODEL`; Ollama does not require an API key.
+4. With `cache = true` in `config.toml` (the default), set `TYPESAFE_API_KEY` and `EMBED_URL`.
+   The embedding endpoint must accept `{"texts": ["question"]}` and return a 384-dimensional
+   embedding. To try the app without cache lookups, set `cache = false`; this skips Jev and
+   embeddings, but Qdrant is still needed at server startup.
+
+Never commit `.env`; it contains credentials and is excluded by `.gitignore`.
+
+Run the commands in this README from the repository root through `uv run`. It uses `.venv/`
+without requiring activation and syncs dependencies from `uv.lock` when needed. To run
+`python` or `pytest` directly instead, activate `.venv/` (`source .venv/bin/activate` on
+macOS/Linux or `.venv\Scripts\Activate.ps1` on Windows). Secrets and per-machine settings
+belong in `.env`; non-secret pipeline settings are in `config.toml`.
 
 ### LLM providers
 
