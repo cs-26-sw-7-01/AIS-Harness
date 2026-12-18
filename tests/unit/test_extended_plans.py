@@ -7,8 +7,7 @@ import src.caching.parameters as parameters
 import src.core.db as db
 from src.caching.resolve import resolve_parameters
 from src.sql_generation.build_sql import build_sql
-from src.sql_generation.plan import QueryPlan
-from src.sql_generation.template import TemplateError
+from src.sql_generation.plan import PlanError, QueryPlan
 
 
 def plan(**changes):
@@ -93,7 +92,7 @@ def test_grouped_average_can_be_limited_without_dropping_null_groups():
     {"aggregates": [{"function": "count_distinct", "field": "name"}, {"function": "count_distinct", "field": "mmsi"}]},
 ])
 def test_inconsistent_aggregate_plans_are_rejected(changes):
-    with pytest.raises(TemplateError):
+    with pytest.raises(PlanError):
         plan(**changes).check()
 
 
@@ -107,7 +106,7 @@ def test_model_cannot_supply_arbitrary_aggregate_sql_or_alias():
 @pytest.mark.parametrize("field,value", [("name", []), ("name", [None]), ("mmsi", [True]),
                                          ("width", ["20"]), ("zone", ["Kattegat"]), ("ts_raw", ["2026-09-10"])])
 def test_invalid_in_values_are_rejected(field, value):
-    with pytest.raises(TemplateError):
+    with pytest.raises(PlanError):
         plan(source="ais_all", filters=[{"field": field, "operator": "in", "value": value}]).check()
 
 
@@ -149,12 +148,12 @@ def test_ship_type_alternatives_reuse_new_types(catalogs):
 
 @pytest.mark.parametrize("values", [["NERTHUS"], ["NERTHUS", "NERTHUS"], ["NERTHUS", "invented"], "NERTHUS", []])
 def test_generated_list_cannot_drop_or_invent_requested_names(catalogs, values):
-    with pytest.raises(TemplateError):
+    with pytest.raises(PlanError):
         resolve_parameters("Compare NERTHUS and DEUTSCHLAND", list_plan(values=values), cached=False)
 
 
 def test_cached_list_without_known_values_regenerates(catalogs):
-    with pytest.raises(TemplateError):
+    with pytest.raises(PlanError):
         resolve_parameters("Compare unknown ships", list_plan(), cached=True)
 
 
@@ -162,7 +161,7 @@ def test_cached_list_without_known_values_regenerates(catalogs):
 def test_list_and_fragment_slots_cannot_use_scalar_equality(extractor, operator):
     p = plan(parameters=[{"name": "x", "extractor": extractor}],
              filters=[{"field": "name", "operator": operator, "parameter": "x"}])
-    with pytest.raises(TemplateError):
+    with pytest.raises(PlanError):
         p.check()
 
 
@@ -172,7 +171,7 @@ def test_contains_template_uses_new_fragment_and_escapes_wildcards():
     assert "ILIKE '%PILOT%' ESCAPE '!'" in resolve_parameters("Names containing PILOT", p, cached=False)
     assert "ILIKE '%100!%!_!!%' ESCAPE '!'" in resolve_parameters(
         'Names containing "100%_!", ignoring case', p.reusable_template(), cached=True)
-    with pytest.raises(TemplateError, match="not present"):
+    with pytest.raises(PlanError, match="not present"):
         resolve_parameters("Names containing TUG", p, cached=False)
 
 

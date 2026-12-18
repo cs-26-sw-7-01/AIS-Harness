@@ -22,8 +22,7 @@ from src.core.db import query_db
 import src.core.jev as jev
 from src.sql_generation.direct import generate_sql
 from src.caching.parameters import ExtractionError
-from src.sql_generation.plan import generate_plan
-from src.sql_generation.template import TemplateError
+from src.sql_generation.plan import PlanError, generate_plan
 from benchmark.report import QueryReport, current_report
 from src.caching.resolve import resolve_parameters
 from src.validation.validation import ValidationError, validate
@@ -46,7 +45,7 @@ def run_query(question: str, config: PipelineConfig) -> QueryReport:
     started = time.perf_counter()
     try:
         run_pipeline(question, config, report)
-    except (TemplateError, ExtractionError):
+    except (PlanError, ExtractionError):
         # The question mentions something that is not in the data. That is not a server failure.
         report.path = "unanswerable"
         report.answer = "I couldn't answer that: the question mentions something that isn't in the data."
@@ -114,7 +113,7 @@ def run_pipeline(question: str, config: PipelineConfig, report: QueryReport) -> 
             try:
                 with report.stage("template_resolve"):
                     reused_sql = resolve_parameters(question, template, cached=True)
-            except (TemplateError, ExtractionError) as error:
+            except (PlanError, ExtractionError) as error:
                 # A database error is not caught here: it would fail for a new template too.
                 log.warning("cached parameter resolution failed; generating a new template: %s", error)
 

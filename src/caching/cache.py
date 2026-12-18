@@ -17,8 +17,7 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from src.core.config import PipelineConfig
 from src.sql_generation.direct import DirectTemplate
-from src.sql_generation.plan import QueryPlan
-from src.sql_generation.template import TemplateError
+from src.sql_generation.plan import PlanError, QueryPlan
 from benchmark.report import QueryReport
 
 # The embedding service returns vectors of this length.
@@ -98,7 +97,7 @@ def parse_template(stored: object, sql_generation: str) -> QueryPlan | DirectTem
     template_class = DirectTemplate if sql_generation == "direct" else QueryPlan
     try:
         template = template_class.model_validate(stored)
-    except (ValidationError, TemplateError):
+    except (ValidationError, PlanError):
         return None
     if not template.intent.strip():
         return None

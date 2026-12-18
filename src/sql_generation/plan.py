@@ -20,7 +20,6 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, field_validator
 
 from src.core.llm import prompt_llm
 from src.caching.parameters import parse_day, parse_minute, parse_timestamp
-from src.sql_generation.template import TemplateError
 
 import logging
 
@@ -97,6 +96,10 @@ COLUMN_MEANING = {
     "size_c": "GPS antenna distance to port",
     "size_d": "GPS antenna distance to starboard",
 }
+
+
+class PlanError(Exception):
+    """The plan is inconsistent or cannot be turned into SQL."""
 
 
 def known_field(name: str) -> str:
@@ -189,46 +192,46 @@ class QueryPlan(BaseModel):
         from src.sql_generation.build_sql import check_template
 
         if not self.intent.strip():
-            raise TemplateError("query template must include a non-empty intent")
+            raise PlanError("query template must include a non-empty intent")
 
         extractors = {}
         for parameter in self.parameters:
             if not parameter.name.strip():
-                raise TemplateError("query parameter names cannot be empty")
+                raise PlanError("query parameter names cannot be empty")
             if parameter.name in extractors:
-                raise TemplateError(f"query template defines parameter '{parameter.name}' more than once")
+                raise PlanError(f"query template defines parameter '{parameter.name}' more than once")
             # With two parameters of one kind, extraction could not tell which value goes where.
             if parameter.extractor in extractors.values():
-                raise TemplateError(f"query template can define at most one '{parameter.extractor}' parameter")
+                raise PlanError(f"query template can define at most one '{parameter.extractor}' parameter")
             extractors[parameter.name] = parameter.extractor
 
         used = set()
         for filter in self.filters:
             if filter.operator in ("is_null", "is_not_null"):
                 if filter.value is not None or filter.parameter is not None:
-                    raise TemplateError("null predicates cannot contain a value or parameter")
+                    raise PlanError("null predicates cannot contain a value or parameter")
                 continue
             if filter.value is not None and filter.parameter is not None:
-                raise TemplateError(f"{filter.field} filter cannot contain both a literal value and a parameter")
+                raise PlanError(f"{filter.field} filter cannot contain both a literal value and a parameter")
             if filter.value is None and filter.parameter is None:
-                raise TemplateError(f"{filter.field} filter must contain either a literal value or a parameter")
+                raise PlanError(f"{filter.field} filter must contain either a literal value or a parameter")
             if filter.parameter is None:
                 continue
             if filter.parameter not in extractors:
-                raise TemplateError(f"filter references undefined query parameter '{filter.parameter}'")
+                raise PlanError(f"filter references undefined query parameter '{filter.parameter}'")
             extractor = extractors[filter.parameter]
             if filter.field not in EXTRACTOR_FIELDS[extractor]:
-                raise TemplateError(f"extractor '{extractor}' cannot provide a value for field '{filter.field}'")
+                raise PlanError(f"extractor '{extractor}' cannot provide a value for field '{filter.field}'")
             is_list = extractor in ("vessel_names_from_db", "ship_types_from_db")
             if is_list != (filter.operator == "in"):
-                raise TemplateError("list parameters require IN; IN parameters require a list extractor")
+                raise PlanError("list parameters require IN; IN parameters require a list extractor")
             if extractor == "name_fragment" and filter.operator != "contains":
-                raise TemplateError("name_fragment parameters require contains")
+                raise PlanError("name_fragment parameters require contains")
             used.add(filter.parameter)
 
         for name in extractors:
             if name not in used:
-                raise TemplateError(f"query parameter '{name}' is not referenced by a filter")
+                raise PlanError(f"query parameter '{name}' is not referenced by a filter")
 
         check_template(self)
 
@@ -249,16 +252,16 @@ class QueryPlan(BaseModel):
         from src.sql_generation.build_sql import build_sql  # see check()
 
         canonical_zones = canonical_zones or {}
-        template = self.model_copy(deep=True)
-        for filter in template.filters:
+        plan = self.model_copy(deep=True)
+        for filter in plan.filters:
             if filter.parameter is not None:
                 if filter.parameter not in values:
-                    raise TemplateError(f"unresolved parameter '{filter.parameter}'")
+                    raise PlanError(f"unresolved parameter '{filter.parameter}'")
                 filter.value = values[filter.parameter]
                 filter.parameter = None
             elif filter.field == "zone" and filter.value in canonical_zones:
                 filter.value = canonical_zones[filter.value]
-        return build_sql(template)
+        return build_sql(plan)
 
     def reusable_template(self) -> "QueryPlan":
         """The plan without this question's parameter values, as it is stored in Qdrant."""

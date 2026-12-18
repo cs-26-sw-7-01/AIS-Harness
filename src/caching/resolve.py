@@ -12,7 +12,7 @@ There are two modes:
   (parameters.py), and slots that extraction cannot fill (NotFound or Ambiguous) get one
   shared LLM call (fill_missing.py).
 
-TemplateError or ExtractionError means "this template cannot answer the question"; the
+PlanError or ExtractionError means "this template cannot answer the question"; the
 pipeline then generates a fresh plan. Database errors are passed on unchanged.
 """
 
@@ -24,7 +24,7 @@ import src.core.db as db
 import src.caching.parameters as parameters
 from src.caching.fill_missing import MAX_CANDIDATES, Unresolved, fill_missing
 from src.caching.parameters import DATABASE_EXTRACTORS, Ambiguous, ExtractionError, NotFound
-from src.sql_generation.template import TemplateError
+from src.sql_generation.plan import PlanError
 
 
 def resolve_parameters(question: str, template, cached: bool) -> str:
@@ -46,15 +46,15 @@ def resolve_parameters(question: str, template, cached: bool) -> str:
         if not cached and parameter.value is not None:
             value = check_value(parameter.extractor, parameter.value)
             if parameter.extractor in {"mmsi", "callsign", "imo"} and not value_is_in_question(question, value):
-                raise TemplateError(f"'{parameter.name}' is not present in the question")
+                raise PlanError(f"'{parameter.name}' is not present in the question")
             if parameter.extractor == "name_fragment" and not value_is_in_question(question, value):
-                raise TemplateError("name fragment is not present in the question")
+                raise PlanError("name fragment is not present in the question")
             if parameter.extractor in DATABASE_EXTRACTORS:
                 candidates = parameters.database_candidates(question, parameter.extractor)
                 supplied = parameters.database_candidates(str(value), parameter.extractor)
                 matches = [candidate for candidate in supplied if candidate in candidates]
                 if len(matches) != 1:
-                    raise TemplateError(f"'{parameter.name}' is not a known value mentioned in the question")
+                    raise PlanError(f"'{parameter.name}' is not a known value mentioned in the question")
                 value = matches[0]
             values[parameter.name] = value
             continue
@@ -137,7 +137,7 @@ def extract_value(question: str, template, parameter) -> Any:
                 raise ExtractionError("numeric comparison does not match the template operator")
             return value
         case _:
-            raise TemplateError(f"unknown extractor '{parameter.extractor}'")
+            raise PlanError(f"unknown extractor '{parameter.extractor}'")
 
 
 def check_value(extractor: str, value: Any) -> Any:
@@ -149,11 +149,11 @@ def check_value(extractor: str, value: Any) -> Any:
     match extractor:
         case "name_fragment":
             if not isinstance(value, str) or not value.strip() or len(value) > 128:
-                raise TemplateError("name fragment must contain 1 to 128 characters")
+                raise PlanError("name fragment must contain 1 to 128 characters")
             return value.strip()
         case "mmsi":
             if isinstance(value, bool) or not re.fullmatch(r"\d{9}", str(value)):
-                raise TemplateError("parameter from 'mmsi' must be a nine-digit integer")
+                raise PlanError("parameter from 'mmsi' must be a nine-digit integer")
             return int(value)
         case "number":
             try:
@@ -161,13 +161,13 @@ def check_value(extractor: str, value: Any) -> Any:
             except (TypeError, ValueError):
                 number = math.nan
             if isinstance(value, bool) or not math.isfinite(number):
-                raise TemplateError("parameter from 'number' must be a finite number")
+                raise PlanError("parameter from 'number' must be a finite number")
             return number
         case "callsign":
             # Stored call signs are upper case, some with one inner space ("OU 1234").
             callsign = " ".join(value.split()) if isinstance(value, str) else ""
             if not callsign:
-                raise TemplateError("parameter from 'callsign' must be non-empty text")
+                raise PlanError("parameter from 'callsign' must be non-empty text")
             # The one mixed-case stored value is the placeholder for a missing call sign.
             return "Unknown" if callsign.lower() == "unknown" else callsign.upper()
         case "imo":
@@ -176,15 +176,15 @@ def check_value(extractor: str, value: Any) -> Any:
             if text[:3].lower() == "imo":
                 text = text[3:].lstrip()
             if not re.fullmatch(r"[0-9]{7}", text):
-                raise TemplateError("parameter from 'imo' must be a seven-digit IMO number")
+                raise PlanError("parameter from 'imo' must be a seven-digit IMO number")
             return text
         case "explicit_date" | "date_range_start" | "date_range_end":
             if not isinstance(value, str) or parameters.as_moment(value.strip()) is None:
-                raise TemplateError(f"parameter from '{extractor}' must be a valid ISO date or timestamp")
+                raise PlanError(f"parameter from '{extractor}' must be a valid ISO date or timestamp")
             return value.strip()
         case _:
             if not isinstance(value, str) or not value.strip():
-                raise TemplateError(f"parameter from '{extractor}' must be non-empty text")
+                raise PlanError(f"parameter from '{extractor}' must be non-empty text")
             return value.strip()
 
 
@@ -203,21 +203,21 @@ def resolve_list(question: str, parameter, cached: bool) -> list[str]:
     extractor = LIST_EXTRACTORS[parameter.extractor]
     candidates = parameters.database_candidates(question, extractor)
     if not 1 <= len(candidates) <= 100:
-        raise TemplateError("list extraction requires 1 to 100 known values in the question")
+        raise PlanError("list extraction requires 1 to 100 known values in the question")
     if not cached:
         supplied = parameter.value
         if not isinstance(supplied, list) or not 1 <= len(supplied) <= 100:
-            raise TemplateError("generated list parameter requires a nonempty JSON list")
+            raise PlanError("generated list parameter requires a nonempty JSON list")
         canonical = []
         for value in supplied:
             if not isinstance(value, str) or not value.strip():
-                raise TemplateError("list entries must be nonempty text")
+                raise PlanError("list entries must be nonempty text")
             matches = parameters.database_candidates(value, extractor)
             if len(matches) != 1:
-                raise TemplateError("list entry must identify one known database value")
+                raise PlanError("list entry must identify one known database value")
             canonical.append(matches[0])
         if len(set(canonical)) != len(canonical) or set(canonical) != set(candidates):
-            raise TemplateError("list parameter must include every requested value exactly once")
+            raise PlanError("list parameter must include every requested value exactly once")
     return candidates
 
 
@@ -228,11 +228,11 @@ def check_zone(question: str, value: Any) -> str:
     Return the zone's canonical database spelling.
     """
     if not isinstance(value, str):
-        raise TemplateError("zone filters need a text value")
+        raise PlanError("zone filters need a text value")
     named = parameters.database_candidates(value, "zone_name_from_db")
     in_question = parameters.database_candidates(question, "zone_name_from_db")
     if len(named) != 1 or named != in_question:
-        raise TemplateError("fixed zone does not uniquely match the question")
+        raise PlanError("fixed zone does not uniquely match the question")
     return named[0]
 
 
@@ -244,5 +244,5 @@ def check_date_range(template, values: dict[str, Any]) -> None:
             moments[parameter.extractor] = parameters.as_moment(values[parameter.name])
     start, end = moments.get("date_range_start"), moments.get("date_range_end")
     if start and end and start > end:
-        raise TemplateError("extracted date range is reversed")
+        raise PlanError("extracted date range is reversed")
 
